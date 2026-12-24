@@ -1,6 +1,6 @@
 import { Coach, CUES, mistakes, readHand } from './engine.js';
 import { EXERCISES, GROUPS } from './exercises.js';
-import { PRAISE, talk } from './coach.js';
+import { HALFWAY, PRAISE, reason, talk } from './coach.js';
 import { pose } from './demo.js';
 import { rig, drawBody, pace } from './body.js';
 
@@ -95,7 +95,8 @@ const voice = {
       if (this.current !== u) return;
       this.busy = null;
       const p = this.pending; this.pending = null;
-      if (p && performance.now() - p.t < 1500) this.speak(p.text, 'count');
+      // After an explanation the latest count is always said, so nobody loses track.
+      if (p && performance.now() - p.t < 9000) this.speak(p.text, 'count');
     };
     speechSynthesis.speak(u);
   },
@@ -232,7 +233,7 @@ async function start(key) {
   $('msg').textContent = 'Loading the coach. The first time takes a little longer.';
   try {
     const model = await loadBody(size);
-    loadHand().then((h) => { r.hand = h; }).catch((e) => console.warn('No hand tracking', e));
+    loadHand().then((h) => { r.hand = h; }).catch((e) => { console.warn('No hand tracking', e); r.handFailed = true; });
     if (run !== r) return;
     r.model = model;
     r.missing = performance.now();
@@ -261,11 +262,13 @@ function tick(now) {
   requestAnimationFrame(tick);
   pace(now);
   r.n = (r.n || 0) + 1;
+  // On the home screen some bodies show their back. Here they face the same way as the person.
+  const face = r.ex.yaw > 120 ? 20 - r.ex.yaw : 0;
   if (!r.person) {
     fit($('demo'));
-    demo($('figure'), r.key, now, 0);
+    demo($('figure'), r.key, now, face);
   } else if (r.n % 3 === 0) {
-    demo($('demo'), r.key, now, 0, { fade: 0 });
+    demo($('demo'), r.key, now, face, { fade: 0 });
   }
   if (!r.model || video.readyState < 2 || video.currentTime === r.lastFrame) return;
   r.lastFrame = video.currentTime;
@@ -329,7 +332,7 @@ function show(r, out, now) {
   const about = fault ?? (miss && { id: miss.id, about: coach.about[miss.id] });
   const said = about && voice.cue(r, about, rep ? `${rep.n}.` : miss ? 'Not counted.' : '');
   if (miss) {
-    if (!said && !voice.talking()) voice.speak('Not counted', 'count');
+    if (!said) voice.count(`Not counted. ${reason(r.key, miss.id)}`);
     if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 50, 60]);
   }
   if (rep) {
@@ -339,7 +342,8 @@ function show(r, out, now) {
       // A clean rep right after a correction gets praise.
       const praise = !goal && rep.clean && r.fixing ? `. ${PRAISE[r.praise++ % PRAISE.length]}` : '';
       if (rep.clean) r.fixing = null;
-      voice.count(rep.n + (goal || praise));
+      const half = !goal && !praise && r.goal >= 8 && rep.n === Math.ceil(r.goal / 2) && coach.set.clean === rep.n ? `. ${HALFWAY[coach.sets.length % HALFWAY.length]}` : '';
+      voice.count(rep.n + (goal || praise || half));
     }
     const c = $('count'); c.classList.remove('hit'); void c.offsetWidth; c.classList.add('hit');
     if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(left === 0 ? [80, 60, 80] : 25);
@@ -349,7 +353,10 @@ function show(r, out, now) {
     const tip = !set.focus ? 'Great form. Rest, then do it again.'
       : `The main thing to work on: ${CUES[set.focus].name}. ${talk(r.key, set.focus, coach.about[set.focus]).short}.`;
     const wrong = set.log.length - set.reps;
-    voice.speak(`Set done. ${plural(set.reps, 'good rep')}${wrong ? `, and ${wrong} that I did not count` : ''}. ${tip}`, 'brief');
+    const rest = ' Rest about ninety seconds.';
+    r.restSaid = false;
+    voice.speak(set.reps ? `Set done. ${plural(set.reps, 'good rep')}${wrong ? `, and ${wrong} that I did not count` : ''}. ${tip}${set.focus ? rest : ''}`
+      : `Let's call that a practice set. ${tip}${rest}`, 'brief');
   }
 
   const last = coach.sets.at(-1);
@@ -362,6 +369,11 @@ function show(r, out, now) {
   const palm = r.ex.palm && r.hand && out.state === 'live' ? coach.gripText(now / 1000) : '';
   $('elbow').textContent = palm || (out.elbow ? `Elbow ${out.elbow}°` : '');
   benchCheck(r, out, now);
+  help(r, out, now);
+  if (resting && !r.restSaid && now / 1000 - coach.restFrom > 90) {
+    r.restSaid = true;
+    voice.speak(`Ready for set ${coach.sets.length + 1}?${last.focus ? ` Remember: ${talk(r.key, last.focus, coach.about[last.focus]).short}.` : ''}`, 'brief');
+  }
   const marks = s.log.map((x) => (!x.counted ? 'no' : x.faults.length ? 'warn' : 'ok'));
   for (let i = s.reps; i < r.goal; i++) marks.push('');
   const sig = marks.join();
@@ -380,6 +392,30 @@ function show(r, out, now) {
     : out.state === 'position' ? 'Get into the start position'
     : now - r.missing > 3500 && r.hintText ? r.hintText : r.ex.place;
   if (cue.textContent !== text) cue.textContent = text;
+}
+
+// A trainer does not stay silent when something is off: wrong position, or hands that cannot be checked.
+function help(r, out, now) {
+  const { coach } = r, free = !voice.talking() && !(voice.busy && now < voice.until);
+  // Lifting, but never reaching the position this exercise needs.
+  const w = coach.smooth, arms = w ? [13, 14, 15, 16].reduce((n, i) => n + w[i].y - w[i < 15 ? i - 2 : i - 4].y, 0) : 0;
+  r.armRange = out.state === 'position' ? { low: Math.min(r.armRange?.low ?? arms, arms), high: Math.max(r.armRange?.high ?? arms, arms), from: r.armRange?.from ?? now } : null;
+  if (r.armRange && now - r.armRange.from > 3500 && r.armRange.high - r.armRange.low > 0.25 && free && now > (r.positionAt ?? 0) && !coach.restFrom) {
+    r.positionAt = now + 12000;
+    r.armRange = null;
+    voice.speak(r.ex.live.toString().includes('bendOver') ? talk(r.key, 'bendOver').full : `Get into the start position first. ${r.ex.setup}`, 'cue');
+  }
+  // The grip matters here, but the hands are not readable.
+  if (!r.ex.palm || out.state !== 'live' || coach.restFrom) { r.blindFrom = null; return; }
+  if (!r.handFailed && (!r.hand || !coach.blind(now / 1000))) { r.blindFrom = null; return; }
+  r.blindFrom ??= now;
+  if (now - r.blindFrom > 3500 && free && r.blindSet !== coach.sets.length) {
+    r.blindSet = coach.sets.length;
+    const text = r.handFailed ? 'Hand check is not working right now. I will only check your arms and body.'
+      : "I can't see your hands clearly, so I can't check your grip. Turn a little towards the camera, or add some light.";
+    voice.speak(text, 'cue');
+    r.note = { text: r.handFailed ? 'Grip is not being checked' : 'Show me your hands', until: now + 6000 };
+  }
 }
 
 // Before the first rep, say it once if the bench angle looks clearly wrong.
@@ -402,6 +438,7 @@ const el = (tag, text = '', cls = '') => Object.assign(document.createElement(ta
 function showResult(r) {
   const { sets } = r.coach;
   const reps = sets.reduce((n, s) => n + s.reps, 0), clean = sets.reduce((n, s) => n + s.clean, 0);
+  const unseen = r.ex.palm ? sets.reduce((n, s) => n + s.log.filter((x) => x.unchecked && x.counted).length, 0) : 0;
   const missed = sets.reduce((n, s) => n + s.log.length, 0) - reps;
   const wrong = mistakes(sets);
   r.redParts = [...new Set(wrong.flatMap((m) => CUES[m.id].parts))].flatMap((p) => (p === 'torso' ? [p] : [`L.${p}`, `R.${p}`]));
@@ -430,6 +467,7 @@ function showResult(r) {
     return li;
   }));
 
+  $('resNote').textContent = unseen ? `I could not see your hands in ${plural(unseen, 'rep')}, so the grip was not checked there.` : '';
   $('fixTitle').textContent = wrong.length ? 'What to fix' : 'No mistakes found';
   $('fixes').replaceChildren(...(wrong.length ? wrong.map((m) => {
     const w = talk(r.key, m.id, r.coach.about[m.id]), li = el('li');

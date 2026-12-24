@@ -37,12 +37,14 @@ export const CUES = {
   grip: { name: 'Wrong grip', parts: ['fore'] },
   wrist: { name: 'Bent wrist', parts: ['fore'] },
   empty: { name: 'No weight in your hand', parts: ['fore'] },
+  path: { name: 'Wrong direction', parts: ['upper'] },
   tooHigh: { name: 'Raising too high', parts: ['upper', 'fore'] },
   bentArms: { name: 'Arms too bent', parts: ['fore'] },
   bendOver: { name: 'Standing too upright', parts: ['torso'] },
   elbowUp: { name: 'Elbows dropping', parts: ['upper'] },
   top: { name: 'Half reps', parts: ['upper', 'fore'] },
   bottom: { name: 'Not going all the way back', parts: ['upper', 'fore'] },
+  oneArm: { name: 'Only one arm moved', parts: ['upper', 'fore'] },
   tooFast: { name: 'Lowering too fast', parts: ['fore'] },
 };
 
@@ -61,11 +63,11 @@ const SHOW = 0.9;         // keep a fault red for at least this long
 const SWING = 0.3;        // progress change that means the arm turned around
 const FULL = 0.85;        // progress needed at the top
 const EMPTY = 0.25;       // progress needed at the bottom
-const IDLE = 9;           // seconds without movement that end a set
+const IDLE = 12;          // seconds without movement that end a set
 const VIS = 0.5;          // how sure the model must be that it sees a joint
 
 const newArm = () => ({
-  hand: [], readySince: null, waiting: false, turnAt: null,
+  hand: [], readySince: null, waiting: false, turnAt: null, emptyAt: null,
   dir: 'low', min: 9, max: -9, counted: true, upStart: 0, leftTop: 0, seen: false,
   faults: new Set(), since: {}, last: {}, p: 0,
 });
@@ -114,6 +116,7 @@ export function measure(w, vis, key) {
       upperToDown: angle(upper, DOWN),
       upperToUp: angle(upper, UP),
       foreToUp: angle(fore, UP),
+      outward: (dot(upper, across) / len(across) / len(upper)) * (s === 'L' ? 1 : -1),
       wristAboveShoulder: w[i.sh].y - w[i.wr].y,
       elbowAboveShoulder: w[i.sh].y - w[i.el].y,
       lean, leanBack, hipBend, sway: 0,
@@ -177,7 +180,9 @@ export class Coach {
     const sides = Object.keys(arms);
     if (!sides.length || !hips) return this.finish(t, events, { state: 'frame' });
     if (!this.base) this.base = unit;
-    const kb = 1 - Math.exp(-dt / 3);
+    // Between reps the reference follows quickly, so bending down or standing up is not mistaken for swinging.
+    const quiet = ['L', 'R'].every((s) => this.arms[s].dir === 'low' && this.arms[s].turnAt === null && this.arms[s].p < 0.3);
+    const kb = 1 - Math.exp(-dt / (quiet ? 0.35 : 3));
     for (const a of ['x', 'y', 'z']) this.base[a] += (unit[a] - this.base[a]) * kb;
     const sway = angle(unit, this.base);
 
@@ -192,7 +197,8 @@ export class Coach {
       arm.leans = m.leans;
       arm.seen = t;
       arm.readySince ??= t;
-      for (const id of this.ex.live(m)) if (id) live.push([s, id]);
+      // Moving the body between reps, such as putting the weights down, is not swinging.
+      for (const id of this.ex.live(m)) if (id && !(id === 'swing' && quiet)) live.push([s, id]);
       if (this.wrongGrip(arm, t)) live.push([s, 'grip']);
       if (this.bentWrist(arm, t)) live.push([s, 'wrist']);
       if (this.emptyHand(arm, t)) live.push([s, 'empty']);
@@ -211,7 +217,7 @@ export class Coach {
       for (const id of Object.keys(arm.since)) if (!now.includes(id)) delete arm.since[id];
       for (const id of now) {
         arm.since[id] ??= t;
-        if (t - arm.since[id] >= HOLD) this.fault(s, id, t, events, arm);
+        if (t - arm.since[id] >= (id === 'uneven' ? 0.6 : HOLD)) this.fault(s, id, t, events, arm);
       }
     }
     // Faults are checked first, so a wrong rep is known to be wrong before it can count.
@@ -236,12 +242,20 @@ export class Coach {
   }
   /* The hand model is sure about "sideways or not", but on a single hand it can mix up palm and back of hand.
      So a hammer grip is judged per hand, and palms down only when both hands clearly show it. */
+  // True when neither hand has been read lately, so the grip cannot be checked.
+  blind(t) { return !!this.ex.palm && ['L', 'R'].every((s) => !this.arms[s].hand.some((x) => t - x.t < 2)); }
   wrongGrip(arm, t, need) {
     if (!this.ex.palm) return false;
     const turned = this.vote(arm, t, (x) => Math.abs(x.palm), need);
     if (turned === null) return false;
     if (this.ex.palm === 'side') { arm.palm = 'turned'; return turned > 0.65; }
-    if (turned < 0.4) { arm.palm = 'side'; return true; }
+    if (turned < 0.4) {
+      // On a bar both hands hold the same way, so one clear palms-up hand settles it.
+      const other = this.arms[arm === this.arms.L ? 'R' : 'L'];
+      if (this.ex.bilateral && this.vote(other, t, (x) => Math.abs(x.palm), 2) > 0.6) return false;
+      arm.palm = 'side';
+      return true;
+    }
     if (this.palmsDown(t)) { arm.palm = 'down'; return true; }
     return false;
   }
@@ -251,8 +265,11 @@ export class Coach {
       return h.length >= 4 && h.filter((x) => x.palm < -0.5).length >= h.length * 0.75;
     });
   }
-  bentWrist(arm, t, need) {
-    return !!this.ex.wrist && this.vote(arm, t, (x) => x.bend, need) > this.ex.wrist;
+  // Single wrist readings jump around, so nearly all of the last few have to agree.
+  bentWrist(arm, t) {
+    if (!this.ex.wrist) return false;
+    const v = arm.hand.filter((x) => t - x.t < 2.5 && x.bend !== null);
+    return v.length >= 5 && v.filter((x) => x.bend > this.ex.wrist).length >= v.length * 0.8;
   }
   // Short text for the screen: how the coach reads the grip right now.
   gripText(t) {
@@ -275,7 +292,7 @@ export class Coach {
     const other = this.arms[side === 'L' ? 'R' : 'L'];
     const about = {
       side: side === 'L' ? 'left' : 'right',
-      both: id !== 'uneven' && (other.since[id] !== undefined || t - (other.last[id] ?? -9) < 0.6),
+      both: id !== 'uneven' && id !== 'oneArm' && (other.since[id] !== undefined || t - (other.last[id] ?? -9) < 0.6),
       dir: arm.leans,
       palm: arm.palm,
     };
@@ -294,11 +311,12 @@ export class Coach {
   // Follow one arm up and down. A rep is judged at the top, so the last rep is never missed.
   track(arm, side, p, t, events) {
     arm.p = p;
+    if (arm.leftTop && p < EMPTY + 0.05) arm.emptyAt ??= t;
     if (arm.dir === 'low') {
       if (p < arm.min) { arm.min = p; }
       if (p < arm.min + 0.08) arm.lowAt = t;
       if (arm.leftTop && p < EMPTY + 0.05) {
-        if (t - arm.leftTop < (this.ex.fast ?? 0.25)) this.fault(side, 'tooFast', t, events, arm);
+        if (arm.emptyAt - arm.leftTop < (this.ex.fast ?? 0.25)) this.fault(side, 'tooFast', t, events, arm);
         arm.leftTop = 0;
       }
       if (p <= arm.min + SWING) arm.turnAt = null;
@@ -315,7 +333,7 @@ export class Coach {
       }
     } else {
       if (p > arm.max) arm.max = p;
-      if (p >= FULL) arm.leftTop = t;
+      if (p >= FULL) Object.assign(arm, { leftTop: t, emptyAt: null });
       if (p >= FULL && !arm.counted) {
         const other = this.arms[side === 'L' ? 'R' : 'L'];
         if (t - arm.upStart < JERK) arm.counted = true;
@@ -325,9 +343,15 @@ export class Coach {
         else if (!this.unsure(arm, t)) this.judge(arm, side, t, events);
         else { arm.waiting = false; arm.top = true; }
       }
-      if (p < arm.max - SWING) {
+      if (p >= arm.max - SWING) arm.turnAt = null;
+      else arm.turnAt ??= t;
+      if (arm.turnAt !== null && t - arm.turnAt >= 0.06) {
+        arm.turnAt = null;
         if (!arm.counted) {
-          if (!arm.top && !(this.sameRep(arm, side) && arm.max >= 0.6)) this.fault(side, arm.waiting ? 'uneven' : 'top', t, events, arm);
+          if (arm.waiting) {
+            // The arm that stayed behind made the mistake. The arm that went up carries it into the judgement.
+            this.fault(side === 'L' ? 'R' : 'L', 'oneArm', t, events, arm);
+          } else if (!arm.top && !(this.sameRep(arm, side) && arm.max >= 0.6)) this.fault(side, 'top', t, events, arm);
           this.judge(arm, side, t, events);
         }
         Object.assign(arm, { dir: 'low', min: p, lowAt: t });
@@ -337,7 +361,7 @@ export class Coach {
   }
 
   // Mistakes that are explained but do not cancel the rep.
-  minor(id) { return id === 'tooFast' || !!this.ex.soft?.includes(id); }
+  minor(id) { return ['tooFast', 'wrist', 'uneven'].includes(id) || !!this.ex.soft?.includes(id); }
 
   sameRep(arm, side) {
     const l = this.lastRep;
@@ -348,9 +372,8 @@ export class Coach {
     arm.counted = true;
     this.lastMove = t;
     // A mistake that is happening right now also counts, even if it only just started.
-    for (const [id, from] of Object.entries(arm.since)) if (t - from >= 0.07 && !arm.faults.has(id)) this.fault(side, id, t, events, arm);
-    if (!arm.faults.has('grip') && this.wrongGrip(arm, t, 2)) this.fault(side, 'grip', t, events, arm);
-    if (!arm.faults.has('wrist') && this.bentWrist(arm, t, 2)) this.fault(side, 'wrist', t, events, arm);
+    for (const [id, from] of Object.entries(arm.since)) if (id !== 'uneven' && t - from >= 0.07 && !arm.faults.has(id)) this.fault(side, id, t, events, arm);
+    if (!arm.faults.has('grip') && this.wrongGrip(arm, t, this.sameRep(arm, side) ? 3 : 2)) this.fault(side, 'grip', t, events, arm);
     const faults = [...arm.faults];
     arm.faults.clear();
     const before = this.set.log.at(-1);
@@ -368,7 +391,8 @@ export class Coach {
     const counted = faults.every((f) => this.minor(f));
     if (counted) this.set.reps++;
     if (!faults.length) this.set.clean++;
-    this.set.log.push({ t, faults, counted });
+    const unchecked = this.blind(t);
+    this.set.log.push({ t, faults, counted, unchecked });
     this.lastRep = { t, arm: side };
     events.push(counted ? { type: 'rep', n: this.set.reps, clean: !faults.length }
       : { type: 'miss', id: faults.find((f) => !this.minor(f)), n: this.set.reps });
@@ -381,7 +405,9 @@ export class Coach {
   }
 
   finish(t, events, out) {
-    if (this.set.log.length > 0 && t - this.lastMove > IDLE) {
+    // Holding the weight at the top is still part of the set.
+    const holding = ['L', 'R'].some((s) => this.arms[s].dir === 'up' && this.arms[s].p > 0.5 && t - this.arms[s].seen < 1);
+    if (this.set.log.length > 0 && t - this.lastMove > IDLE && !(holding && t - this.lastMove < 40)) {
       const worst = mistakes([this.set])[0];
       const done = { ...this.set, focus: worst ? worst.id : null };
       this.sets.push(done);

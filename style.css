@@ -90,6 +90,8 @@ h3 { font: 700 1.6rem/1 var(--big); margin: 1.7rem 0 .8rem; }
 #resSets i.no { background: var(--bad); }
 #resSets i.warn { background: var(--amber); }
 #resSets em { font-style: normal; text-align: right; color: var(--dim); }
+#resNote { color: var(--dim); margin-top: .6rem; }
+#resNote:empty { display: none; }
 #fixes li { display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; padding: .8rem 0; border-top: 1px solid var(--line); }
 #fixes strong { font-size: 1.1rem; font-weight: 600; }
 #fixes span { color: var(--bad); font-weight: 600; }

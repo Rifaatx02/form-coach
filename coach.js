@@ -24,7 +24,7 @@ const LEAN = {
 // Palm direction. c.palm is what the coach sees: 'up', 'side' or 'down'.
 const palmsUp = (c) => ({
   short: c.palm === 'down' ? 'Wrong grip. Turn your palms up' : 'That is a hammer curl. Turn your palms up',
-  full: `${c.palm === 'down' ? 'Your palms are facing down.' : "You're holding it like a hammer curl."} Turn ${hand(c)} until your palm faces up to the ceiling, and keep it there the whole way up.`,
+  full: `${c.palm === 'down' ? 'Your palms are facing down.' : "That's a hammer curl."} Turn your ${c.both ? 'palms' : `${c.side} palm`} up to the ceiling, and keep ${it(c)} there the whole way up.`,
   why: 'Your biceps also turns your palm up. If the palm stays sideways or down, your forearm takes over.',
   tip: 'Lift your little finger towards the ceiling at the top. That turns your palm up.',
 });
@@ -58,6 +58,12 @@ const COMMON = {
     full: "You're dropping the weight. Control it on the way back. Count two seconds: one, two.",
     why: 'The way back builds as much muscle as the lift, but only if you control it.',
     tip: 'Fight the weight all the way back. Pretend you must not make a sound.',
+  }),
+  oneArm: (c) => ({
+    short: 'Both arms together',
+    full: `Only one arm came up. Your ${c.side} arm stayed behind. Lift both arms together, at the same speed.`,
+    why: 'This exercise trains both sides at once. If one arm rests, that side falls behind.',
+    tip: `If your ${c.side} arm cannot keep up, use a lighter weight on both sides.`,
   }),
   uneven: (c) => ({
     short: `${cap(c.side)} arm is behind. Bring it level`,
@@ -557,5 +563,69 @@ const SAME = {
   hammer: 'curl', inclinecurl: 'curl', concentration: 'curl', preacher: 'curl', barcurl: 'curl',
   onearm: 'row', pullup: 'pulldown', cablerow: 'row', front: 'lateral', skull: 'triceps',
 };
-export const talk = (key, id, c = {}) => (TALK[key]?.[id] || TALK[SAME[key]]?.[id] || COMMON[id])({ side: 'left', both: true, ...c });
+// Changes to the shared words above, for exercises where they would be wrong. Only the listed parts change.
+const EDIT = {
+  lateral: { path: { short: 'Out to the side, not forward', full: "You're lifting in front of you. That is a front raise. Lift your arms out to the sides, just slightly in front of your body.", why: 'Lifting to the side is what trains your side shoulders.', tip: 'Imagine you are pouring two jugs of water out to your sides.' } },
+  front: {
+    path: { short: 'Straight in front, not to the side', full: 'Your arms are going out to the side. That is a lateral raise. Lift straight up in front of you.', why: 'Lifting to the front is what trains your front shoulders.', tip: 'Point your knuckles at the wall in front of you the whole time.' },
+    tooHigh: { full: "You're lifting too high. Stop when your hands are level with your shoulders, hold for a moment, then lower slowly.", tip: 'Reach for the wall in front of you, not for the ceiling.' },
+    bentArms: { full: 'Your arms are bending too much. Open your elbows until there is only a small bend, and lift the whole arm as one piece.' },
+  },
+  row: { path: { short: 'Elbows back, not out', full: 'Your elbows are opening out like a fly. Keep them close, and pull back towards your hip.', why: 'Close elbows put the pull into your back and not your rear shoulders.', tip: 'Let your elbows brush past your ribs on every rep.' } },
+  upright: { path: { short: 'Bend your elbows. Hands close to you', full: 'Your arms are opening out like a lateral raise. Keep the dumbbells close to your body, and lead with your elbows.', why: 'The weight has to travel straight up along your body to train your shoulders and traps.', tip: 'Imagine you are pulling up a zip on your jacket.' } },
+  arnold: {
+    path: { short: 'Elbows in front at the bottom', full: "You're starting like a normal shoulder press. Bring your elbows in front of you, palms facing you, then turn your palms out as you press.", why: 'The turn from front to side is what makes this an Arnold press.', tip: 'Start every rep as if you had just finished a curl.' },
+    bottom: { short: 'Lower to the front of your face', full: "You're not coming down enough. Lower the dumbbells in front of your face, elbows in front of you, palms turning back towards you.", why: 'The low start gives your front shoulders the longest rep.', tip: 'Finish every rep where you started: palms facing you.' },
+  },
+  pullup: {
+    leanBack: { short: 'Hang straight. Do not lean back', full: "You're leaning back too far. Squeeze your stomach and glutes, and pull your chest straight up to the bar.", tip: 'Cross your ankles and squeeze your glutes before you pull.' },
+    swing: { full: "You're swinging. Stop, hang still with your legs together, then pull up without a kick." },
+    tooFast: 'body',
+  },
+  pushup: {
+    tooFast: 'body',
+    flare: { short: 'Elbows closer to your body', full: 'Your elbows are pointing straight out. Bring them in, about halfway to your ribs, so your body looks like an arrow.', why: 'Elbows straight out put a lot of stress on the front of your shoulders.', tip: 'Turn your hands out a little. That brings your elbows in.' },
+  },
+  dip: { tooFast: 'body', top: { why: 'Locking out finishes the rep and squeezes your triceps.' } },
+  cablerow: { leanBack: { short: 'Sit tall. Do not lean back', full: "You're leaning back to move the weight. Sit tall, chest up, and pull your elbows past your ribs.", tip: 'Take some weight off, and imagine a wall right behind you.' } },
+  closegrip: {
+    top: { full: 'Push until your arms are straight, and squeeze the back of your arms.', why: 'Your triceps does its hardest work as your arms lock out.' },
+    bottom: { full: 'Lower the dumbbells to your lower chest, elbows brushing your ribs, then push up.', why: 'The deep elbow bend is what works your triceps.' },
+  },
+  concentration: {
+    bottom: { tip: 'Let your arm hang almost straight for one second before every rep.' },
+    swing: { short: 'Keep your chest still', full: "You're using your body to lift the weight. Keep your chest still, and let only your forearm move.", tip: 'Rest your other hand on your other knee, and keep your chest still.' },
+  },
+  rear: { swing: { short: 'Chest still. Only your arms open', full: 'Your chest is lifting to throw the weight up. Keep your chest still over the floor, and open only your arms.', tip: 'Go lighter, or rest your chest on an incline bench.' } },
+  kickback: { swing: { short: 'Body still. Only your forearm moves', full: 'Your body is moving to throw the weight back. Keep your back still, and let only your forearm move.', why: 'When your body swings, your triceps does very little.', tip: 'Rest your other hand on a bench or a chair to stay still.' } },
+  pushdown: { swing: { short: 'Stand still. Only your forearms push', full: "You're leaning your body weight onto the bar. Stand still, elbows at your ribs, and push only with your forearms.", why: 'When you lean on the bar, your body does the work and not your triceps.', tip: 'Take some weight off, and stand up tall.' } },
+  barcurl: {
+    grip: { short: 'Hold the bar from below, palms up', full: 'Your grip looks wrong. Hold the bar from below, palms up, with your thumbs on the outside.' },
+    top: { short: 'Higher. Bring the bar to your chest', full: 'You stopped halfway up. Keep curling until the bar is close to your upper chest, and squeeze your biceps for a moment.' },
+    bottom: { tip: 'Touch the bar to your thighs before every rep.' },
+  },
+  benchbar: { stackWrist: { full: 'Your forearms are tilted. Move your hands until your wrists sit right above your elbows, then press.' } },
+};
+EDIT.onearm = EDIT.row;
+const BODY = { short: 'Slower on the way down', full: "You're dropping down too fast. Lower your body slowly. Count two seconds: one, two.", tip: 'Lower yourself as if you must not make a sound.' };
+const NO_DUMBBELLS = ['benchbar', 'barcurl', 'pushup', 'pulldown', 'pullup', 'cablerow', 'pushdown', 'dip'];
+
+// Two or three words that say why a rep did not count.
+const REASON = {
+  grip: 'Palms up', wrist: 'Straight wrists', empty: 'Hold the weight', top: 'Full rep', bottom: 'All the way back', swing: 'No swinging',
+  leanBack: 'Stand straight', elbowDrift: 'Elbows still', elbowUp: 'Elbows up', elbowDrop: 'Elbow up', oneArm: 'Both arms', path: 'Wrong direction',
+  bentArms: 'Straighter arms', tooHigh: 'Too high', bendOver: 'Lean forward', hipsSag: 'Hips up', hipsHigh: 'Hips down', stackWrist: 'Hands over elbows',
+};
+export const reason = (key, id) => (key === 'hammer' && id === 'grip' ? 'Thumbs up' : key === 'cablerow' && id === 'leanBack' ? 'Sit tall' : REASON[id] || 'Watch your form');
+
+export const talk = (key, id, about = {}) => {
+  const c = { side: 'left', both: true, ...about };
+  const words = (TALK[key]?.[id] || TALK[SAME[key]]?.[id] || COMMON[id])?.(c);
+  let edit = EDIT[key]?.[id];
+  if (edit === 'body') edit = BODY;
+  if (id === 'uneven' && NO_DUMBBELLS.includes(key)) edit = { full: `Your ${c.side} arm is behind the other one. Slow down, and move both arms together at the same speed.` };
+  return { ...words, ...edit };
+};
+// Said around the middle of a longer clean set.
+export const HALFWAY = ['Good control. Keep going', 'Looking strong. Keep breathing', 'Nice and steady'];
 export const PRAISE = ["That's it. Much better", 'Yes. Just like that', 'Good fix. Keep it there', 'Perfect. Hold that form'];

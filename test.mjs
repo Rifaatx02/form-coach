@@ -44,14 +44,13 @@ for (const k of Object.keys(EXERCISES)) {
   const one = vis.slice(); for (const i of [12, 14, 16]) one[i] = 0.2;
   r = run(k, { v: one }); check(`${k}: works with one arm hidden`, r.reps === 6 && r.clean === 6, r);
 }
-const SOFT = ['flare', 'stackWrist', 'tooDeep'];
 // A real mistake is named and the rep does not count. Soft mistakes are named, but the rep counts.
-const expect = (name, key, o, id) => { const r = run(key, o), soft = EXERCISES[key].soft?.includes(id); check(name, r.faults.includes(id) && (soft ? r.reps === 6 : r.reps <= 1), r); };
+const expect = (name, key, o, id) => { const r = run(key, o), soft = id === 'uneven' || EXERCISES[key].soft?.includes(id); check(name, r.faults.includes(id) && (soft ? r.reps === 6 : r.reps <= 1), r); };
 expect('curl: elbow drifting', 'curl', { opts: { drift: 55 } }, 'elbowDrift');
 expect('curl: swinging', 'curl', { optsAt: (t) => ({ lean: 24 * Math.sin((2 * Math.PI * t) / 2.6) }) }, 'swing');
 expect('shoulder: leaning back', 'shoulder', { opts: { lean: -30 } }, 'leanBack');
 expect('shoulder: wrists off line', 'shoulder', { opts: { tilt: 40 } }, 'stackWrist');
-expect('shoulder: uneven', 'shoulder', { lagR: 0.5 }, 'uneven');
+expect('shoulder: uneven', 'shoulder', { lagR: 0.5 }, 'oneArm');
 expect('chest: elbows flared', 'chest', { opts: { flare: 92 } }, 'flare');
 expect('lateral: too high', 'lateral', { opts: { high: 125 } }, 'tooHigh');
 expect('lateral: bent arms', 'lateral', { opts: { bend: 75 } }, 'bentArms');
@@ -81,7 +80,7 @@ r = run('curl', { hand: { palm: 0, noise: 0.5 } }); check('curl: hammer grip doe
 r = run('curl', { hand: { palm: -0.9, noise: 0.3 } }); check('curl: palms down does not count', r.reps === 0 && r.faults.includes('grip'), r);
 r = run('hammer', { hand: { palm: 0, noise: 0.5 } }); check('hammer: thumbs up counts', r.reps === 6 && !r.faults.length, r);
 r = run('hammer', { hand: { palm: 0.9 } }); check('hammer: palms up does not count', r.reps === 0 && r.faults.includes('grip'), r);
-r = run('curl', { hand: { palm: 0.9, bend: 68 } }); check('curl: bent wrists do not count', r.reps === 0 && r.faults.includes('wrist'), r);
+r = run('curl', { hand: { palm: 0.9, bend: 68 } }); check('curl: bent wrists are named', r.reps === 6 && r.clean <= 1 && r.faults.includes('wrist'), r);
 r = run('curl', { hand: { palm: 0.9, open: true } }); check('curl: open empty hand does not count', r.reps === 0 && r.faults.includes('empty'), r);
 for (const k of ['shoulder', 'chest', 'lateral', 'barcurl']) { r = run(k, { only: true }); check(`${k}: one arm alone does not count`, r.reps === 0, r); }
 for (const k of ['curl', 'hammer', 'shoulder', 'lateral']) { // lifting a hand to the head, waving, reaching up
@@ -100,10 +99,39 @@ for (const k of Object.keys(EXERCISES)) { r = run(k, { period: 0.9 }); const s =
 const about = (o) => { const x = run('shoulder', o); return [x.ev.find((e) => e.id === 'stackWrist')?.about, x]; };
 let [ab, x] = about({ opts: { tilt: 45 } }); check('shoulder: hands drifting out, both arms', ab?.dir === 'out' && ab.both, x);
 [ab, x] = about({ opts: { tilt: -45 } }); check('shoulder: hands tipping in', ab?.dir === 'in', x);
-r = run('shoulder', { lagR: 0.5 }); ab = r.ev.find((e) => e.id === 'uneven')?.about; check('shoulder: names the slower arm', ab?.side === 'right' && !ab.both, r);
+r = run('shoulder', { lagR: 0.5 }); ab = r.ev.find((e) => e.type === 'fault' && e.id === 'oneArm')?.about; check('shoulder: names the slower arm', ab?.side === 'right' && !ab.both, r);
 for (const k of Object.keys(EXERCISES)) {
-  const src = EXERCISES[k].live.toString(), ids = ['top', 'bottom', 'tooFast', ...(EXERCISES[k].bilateral ? ['uneven'] : []), ...[...src.matchAll(/'(\w+)'/g)].map((m) => m[1])];
+  const src = EXERCISES[k].live.toString(), ids = ['top', 'bottom', 'tooFast', ...(EXERCISES[k].bilateral ? ['uneven', 'oneArm'] : []), ...[...src.matchAll(/'(\w+)'/g)].map((m) => m[1])];
   const ok = EXERCISES[k].setup && ids.every((id) => CUES[id] && [true, false].every((both) => ['in', 'out', 'front', 'back', 'head', 'feet'].every((dir) => { const w = talk(k, id, { side: 'right', both, dir }); return ['short', 'full', 'why', 'tip'].every((f) => w[f] && !w[f].includes('undefined')) && w.short.length < 50; })));
   check(`${k}: coach has words for every mistake (${ids.length})`, ok, run(k, { reps: 1 }));
 }
+// From the trainer review
+const script = (key, parts, hand) => { // parts: [seconds, (0..1) => points]
+  const c = new Coach(key), ev = []; let t = 0, n = 0;
+  for (const [sec, f] of parts) for (let q = 0; q < sec; q += 1 / 24, t += 1 / 24) {
+    const w = f(q / sec, q).map((a) => ({ x: a.x + rnd() * 0.012, y: a.y + rnd() * 0.012, z: a.z + rnd() * 0.024 }));
+    if (hand && n++ % 4 === 0) for (const s of ['L', 'R']) c.hand(s, { palm: 0.9, bend: 5, open: false }, t);
+    ev.push(...c.update(w, vis, t).events);
+  }
+  return { c, ev, reps: ev.filter((e) => e.type === 'rep').length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
+};
+const reps5 = (k, o) => [13, (x, q) => pose(k, wave(q, 2.6), o)];
+for (const k of ['row', 'onearm', 'rear', 'kickback']) {
+  const L = EXERCISES[k].opts.lean;
+  r = script(k, [[2, () => pose(k, 0, { lean: 2 })], [1, (x) => pose(k, 0, { lean: mix(2, L, x) })], [1, () => pose(k, 0)], reps5(k)]);
+  check(`${k}: good reps right after bending down all count`, r.reps === 5 && !r.faults.includes('swing'), r);
+}
+r = script('curl', [[3, () => pose('curl', 0, { lean: 60 })], [1, (x) => pose('curl', 0, { lean: mix(60, 0, x) })], [1, () => pose('curl', 0)], reps5('curl')], true);
+check('curl: good reps right after picking up the weights count', r.reps === 5, r);
+r = script('curl', [[1, () => pose('curl', 0)], reps5('curl'), [1, (x) => pose('curl', 0, { lean: mix(0, 60, x) })], [2, () => pose('curl', 0, { lean: 60 })]], true);
+check('curl: putting the weights down is not called swinging', !r.faults.includes('swing'), r);
+for (const [k, wrong] of [['lateral', 'front'], ['front', 'lateral'], ['upright', 'lateral'], ['row', 'rear'], ['arnold', 'shoulder']]) {
+  r = script(k, [[1, () => pose(wrong, 0, { yaw: 15 })], reps5(wrong, { yaw: 15 })]);
+  check(`${k}: a ${wrong} movement does not count`, r.reps <= 1, r);
+}
+for (const k of ['curl', 'lateral']) { r = run(k, { opts: { lean: -32 } }); check(`${k}: leaning back the whole set is caught`, r.faults.includes('leanBack') && r.reps === 0, r); }
+r = script('shoulder', [[1, () => pose('shoulder', 0)], [2, (x) => pose('shoulder', x)], [9, () => pose('shoulder', 1)], [2, (x) => pose('shoulder', 1 - x)], reps5('shoulder')]);
+check('shoulder: holding at the top does not end the set', r.sets.length === 0 && r.reps === 6, r);
+r = run('shoulder', { only: true }); check('shoulder: names the arm that stayed down', r.ev.filter((e) => e.type === 'fault' && e.id === 'oneArm').every((e) => e.about.side === 'right'), r);
+r = run('curl', { opts: { drift: 80 } }); check('curl: arm lifted far forward is named, not ignored', r.faults.includes('elbowDrift') && r.reps === 0, r);
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);
