@@ -41,6 +41,11 @@ const gripFor = (c) => (c.want === 'side' ? {
   full: 'Your fists are turned sideways. Turn them so your palms face your body at the bottom and the floor at the top.',
   why: 'Turning the fist changes which part of the shoulder does the work.',
   tip: 'Keep your knuckles facing forward for the whole rep.',
+} : c.palm === 'up' ? {
+  short: 'Fists turned round. Palms forward',
+  full: `Your ${c.both ? 'fists are' : `${c.side} fist is`} turned round, with the palm towards your face. Turn your palms ${c.lying ? 'forward, towards your feet' : 'forward, away from you'}, so you see the back of your hands.`,
+  why: 'With the palms towards you, your elbows drop in. The front of your shoulders and your biceps take over, and the weight is harder to hold safely.',
+  tip: 'Look up before you press. You should see the back of your hands, not your fingers.',
 } : {
   short: 'Turn your palms forward, not sideways',
   full: `Your ${c.both ? 'fists are' : `${c.side} fist is`} turned sideways. That's a hammer press. Turn your palms ${c.lying ? 'forward, towards your feet' : 'forward, away from you'}, with your thumbs pointing at each other.`,

@@ -36,23 +36,23 @@
 
 <main id="workout" hidden>
   <section id="top">
-    <canvas id="figure" aria-hidden="true"></canvas>
     <div id="ticks" aria-hidden="true"></div>
     <div id="reps"><b id="count">0</b><span id="of"></span></div>
     <div id="info"><strong id="name"></strong><span id="setNo"></span><span id="elbow"></span><span id="arms"></span></div>
     <canvas id="demo" aria-hidden="true"></canvas>
-    <p id="cue" role="status"></p>
   </section>
   <section id="bottom">
     <video id="video" playsinline muted></video>
+    <canvas id="frame" aria-hidden="true"></canvas>
     <canvas id="overlay" aria-hidden="true"></canvas>
     <p id="msg"></p>
-    <nav>
-      <button id="flip" type="button">Flip camera</button>
-      <button id="mute" type="button" aria-pressed="false">Voice on</button>
-      <button id="end" class="main" type="button">Finish</button>
-    </nav>
+    <p id="cue" role="status"></p>
   </section>
+  <nav>
+    <button id="flip" type="button">Flip camera</button>
+    <button id="mute" type="button" aria-pressed="false">Voice on</button>
+    <button id="end" class="main" type="button">Finish</button>
+  </nav>
 </main>
 
 <main id="result" hidden>

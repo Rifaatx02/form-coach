@@ -51,14 +51,23 @@ expect('curl: swinging', 'curl', { optsAt: (t) => ({ lean: 24 * Math.sin((2 * Ma
 expect('shoulder: leaning back', 'shoulder', { opts: { lean: -30 } }, 'leanBack');
 expect('shoulder: wrists off line', 'shoulder', { opts: { tilt: 40 } }, 'stackWrist');
 expect('shoulder: uneven', 'shoulder', { lagR: 0.5 }, 'oneArm');
-expect('chest: elbows flared', 'chest', { opts: { flare: 92 } }, 'flare');
 expect('lateral: too high', 'lateral', { opts: { high: 125 } }, 'tooHigh');
 expect('lateral: bent arms', 'lateral', { opts: { bend: 75 } }, 'bentArms');
 expect('row: too upright', 'row', { opts: { lean: 21 } }, 'bendOver');
 expect('triceps: elbows dropping', 'triceps', { opts: { drop: 55 } }, 'elbowUp');
 expect('fly: arms bending', 'fly', { opts: { bend: 85 } }, 'bentArms');
 expect('fly: too deep', 'fly', { opts: { deep: true } }, 'tooDeep');
-expect('incline: elbows flared', 'incline', { opts: { flare: 104 } }, 'flare');
+// Flared elbows alone only warn. On an incline they also take the hands out wide, so there the reps are refused.
+for (const [k, flare, most] of [['chest', 92, 6], ['incline', 104, 1]]) { const r = run(k, { opts: { flare } }); check(`${k}: flared elbows are named`, r.reps <= most && r.faults.some((f) => f === 'flare' || f === 'tooWide'), r); }
+// Reversed grip (palms towards the face), measured on real video. Only readings that fit the arm are trusted.
+for (const k of ['chest', 'incline', 'decline']) for (const yaw of [10, 70]) {
+  // From the side the real tracker squashes depth, which this perfect body does not. 40 degrees is what a real correct press showed.
+  const flare = yaw > 45 ? 40 : 60;
+  const right = run(k, { opts: { yaw, flare }, hand: { palm: -0.85, noise: 0.3, match: true } }), turned = run(k, { opts: { yaw, flare }, hand: { palm: 0.8, noise: 0.3, match: true } }), mixedUp = run(k, { opts: { yaw, flare }, hand: { palm: 0.8, noise: 0.3, match: false } });
+  check(`${k}, seen from ${yaw}: palms forward counts`, right.reps === 6, right);
+  check(`${k}, seen from ${yaw}: fists turned round does not count`, turned.reps <= 1 && turned.faults.includes('grip'), turned);
+  check(`${k}, seen from ${yaw}: a mixed-up hand reading refuses nothing`, mixedUp.reps === 6, mixedUp);
+}
 expect('push-up: hips sagging', 'pushup', { opts: { sag: 35 } }, 'hipsSag');
 expect('push-up: hips high', 'pushup', { opts: { sag: -42 } }, 'hipsHigh');
 expect('front raise: too high', 'front', { opts: { high: 130 } }, 'tooHigh');

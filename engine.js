@@ -67,6 +67,8 @@ const SHOW = 0.9;         // keep a fault red for at least this long
 const SWING = 0.3;        // progress change that means the arm turned around
 const FULL = 0.85;        // progress needed at the top
 const SIDE_ON = 45;       // turned further than this, grip cannot be read
+const WIDE_FRONT = 4.4;   // hand gap at the bottom plus at the top of a dumbbell press. Real presses: 3.3 to 3.9, too wide: 4.8 to 5.3
+const WIDE_SIDE = 1.05;   // the same at the bottom, from the side, where the gap looks smaller. Real: 0.3 to 0.9, too wide: 1.2 to 1.6
 const LESSONS = 5;        // clean reps needed to learn someone's form
 // Smallest difference from the learned form that counts as a mistake (degrees, or shoulder widths for the gaps).
 // A real lifter's correct reps differ by about half of this, even with a moving camera.
@@ -135,13 +137,16 @@ export function measure(w, vis, key) {
       wristAboveShoulder: w[i.sh].y - w[i.wr].y,
       elbowAboveShoulder: w[i.sh].y - w[i.el].y,
       lean, leanBack, hipBend, sway: 0,
-      handGap: pair ? handGap : 0, elbowGap: pair ? elbowGap : 0, wide: pair ? handGap - elbowGap : 0,
+      gap: handGap, handGap: pair ? handGap : 0, elbowGap: pair ? elbowGap : 0, wide: pair ? handGap - elbowGap : 0,
       guess: seen(s) <= VIS,
       leans: leaning(fore, s), sure: Math.min(vis[i.el], vis[i.wr]),
     };
     m.p = Math.max(0, Math.min(1, ex.progress(m)));
   }
-  return { unit, lean, turn, pair, arms, hips: Math.max(vis[23], vis[24]) > 0.4 };
+  // Seen from low down, one arm can look flared while the other does not. Both together tell the truth.
+  const all = Object.values(arms);
+  for (const m of all) { m.flare = all.reduce((n, x) => n + x.upperToTorso, 0) / all.length; m.tilt = all.reduce((n, x) => n + x.foreToUp, 0) / all.length; m.low = Math.max(...all.map((x) => x.p)); }
+  return { unit, lean, turn, pair, arms, near: vis[13] + vis[15] >= vis[14] + vis[16] ? 'L' : 'R', hips: Math.max(vis[23], vis[24]) > 0.4 };
 }
 
 /* What a hand is doing.
@@ -203,7 +208,11 @@ export class Coach {
     });
     const w = this.smooth;
 
-    const { unit, lean, turn, arms, hips } = measure(w, vis, this.key);
+    const { unit, lean, turn, arms, hips, near } = measure(w, vis, this.key);
+    // The nearer arm only changes when the other one has been clearer for a moment.
+    this.nearer = (this.nearer ?? (near === 'L' ? 1 : -1)) * Math.exp(-dt / 0.8) + (near === 'L' ? 1 : -1) * (1 - Math.exp(-dt / 0.8));
+    this.near = this.nearer > 0 ? 'L' : 'R';
+    this.outside = ['L', 'R'].filter((s) => vis[IDX[s].wr] < 0); // hands that left the picture
     this.turn = this.turn === null ? turn : this.turn + (turn - this.turn) * (1 - Math.exp(-dt / 0.6));
     const sides = Object.keys(arms);
     if (!sides.length || !hips) return this.finish(t, events, { state: 'frame' });
@@ -237,6 +246,7 @@ export class Coach {
       if (this.bentWrist(arm, t)) live.push([s, 'wrist']);
       if (this.emptyHand(arm, t)) live.push([s, 'empty']);
       m.t = t;
+      m.out = this.outside.length > 0;
       arm.trace.push(m);
       if (arm.dir === 'low' && arm.trace.length > 45) arm.trace.shift();
       if (!best || m.p > best.p) best = m;
@@ -284,8 +294,12 @@ export class Coach {
   // True when neither hand has been read lately, so the grip cannot be checked.
   blind(t) { return !!this.ex.palm && (this.turn > SIDE_ON || ['L', 'R'].every((s) => !this.arms[s].hand.some((x) => t - x.t < 2))); }
   wrongGrip(arm, t, need) {
-    // From the side the palm direction cannot be read, so nothing is claimed.
-    if (!this.ex.palm || this.turn > SIDE_ON) return false;
+    if (!this.ex.palm) return false;
+    if (this.reversed(t)) { arm.palm = this.ex.palm === 'up' ? 'down' : 'up'; return true; }
+    // From the side "sideways or not" cannot be read, so nothing is claimed.
+    if (this.turn > SIDE_ON) return false;
+    // Half turned on a bench, the far hand is already hard to read. The nearer one speaks for both.
+    if (this.ex.pose === 'press' && this.turn > 35 && arm !== this.arms[this.near]) return false;
     const turned = this.vote(arm, t, (x) => Math.abs(x.palm), need);
     if (turned === null) return false;
     if (this.ex.palm === 'side') { arm.palm = 'turned'; return turned > 0.65; }
@@ -302,6 +316,30 @@ export class Coach {
     }
     if (this.ex.palm === 'up' && this.palmsDown(t)) { arm.palm = 'down'; return true; }
     return false;
+  }
+  /* The palm points the opposite way: a press with the palms towards the face. The hand model also says whether it
+     sees a left or a right hand. When that fits the arm, palm and back of the hand were never mixed up in real video
+     and photos, so only those readings are used. From the side only the nearer hand is good enough. */
+  reversed(t) {
+    if (this.ex.palm === 'side' || (this.turn > SIDE_ON && this.ex.pose !== 'press')) return false;
+    const want = this.ex.palm === 'up' ? 1 : -1, from = this.turn > SIDE_ON ? [this.near] : ['L', 'R'];
+    const v = from.flatMap((s) => this.arms[s].hand).filter((x) => t - x.t < 2.5 && x.match && Math.abs(x.palm) > 0.4);
+    return v.length >= 4 && v.filter((x) => x.palm * want < 0).length >= v.length * 0.75;
+  }
+  // Hands too wide on a dumbbell press, judged over the whole rep. It also works when a hand leaves the picture.
+  // The hands still come together near the top, so on the way up (done = false) only a very wide rep is called.
+  wide(arm, done = false) {
+    if (!this.ex.wide || (this.turn > SIDE_ON && arm !== this.arms[this.near])) return false;
+    // The first moments after lying down are left out.
+    const rest = arm.trace.filter((m) => m.p < 0.1 && m.t > arm.readySince + 0.6);
+    const low = rest.map((m) => m.gap), high = arm.trace.filter((m) => m.p > 0.8).map((m) => m.gap);
+    if (low.length < 3) return false;
+    // A hand that is outside the picture at the bottom is itself a sign of a wide press, so less is needed.
+    const out = rest.filter((m) => m.out).length > low.length / 2;
+    if (this.turn < 40) return high.length > 0 && median(low) + high.sort((a, b) => a - b)[Math.floor(high.length * 0.2)] > WIDE_FRONT + (done ? 0 : 0.5) - (out ? 0.4 : 0);
+    const m = rest.map((x) => x.upperToTorso);
+    // An upper arm above 110 degrees at the bottom of a press is a wrong reading.
+    return this.turn > SIDE_ON && median(low) > WIDE_SIDE && median(m) > 56 && median(m) < 110;
   }
   palmsDown(t) {
     return ['L', 'R'].every((s) => {
@@ -320,6 +358,7 @@ export class Coach {
     const v = ['L', 'R'].flatMap((s) => this.arms[s].hand.filter((x) => t - x.t < 1.4).map((x) => Math.abs(x.palm)));
     if (v.length < 2) return 'Hands not visible';
     if (this.turn > SIDE_ON) return 'Turn to the camera';
+    if (this.reversed(t)) return this.ex.palm === 'up' ? 'Palms down' : 'Fists turned round';
     if (median(v) < 0.4) return this.ex.palm === 'side' && this.key !== 'hammer' ? 'Palms facing in' : this.ex.palm === 'side' ? 'Hammer grip' : 'Palms sideways';
     return this.ex.palm === 'side' ? 'Palms turned' : this.ex.palm === 'up' ? (this.palmsDown(t) ? 'Palms down' : 'Palms up') : `Palms ${this.ex.palm}`;
   }
@@ -332,6 +371,7 @@ export class Coach {
     return (n > 0 || wary) && this.vote(arm, t, (x) => x.palm) === null;
   }
   emptyHand(arm, t) {
+    if (this.turn > SIDE_ON) return false; // from the side the weight hides the fingers
     const v = arm.hand.filter((x) => t - x.t < 2.5);
     return this.ex.gear !== 'none' && v.length >= 7 && v.filter((x) => x.open).length >= v.length * 0.9;
   }
@@ -381,7 +421,8 @@ export class Coach {
         // Before the first rep, only a movement from the real start position is a rep.
         const real = (started || this.set.log.length > 0) && t - arm.readySince > 0.5;
         if (!started && this.set.log.length > 0) this.fault(side, 'bottom', t, events, arm);
-        Object.assign(arm, { dir: 'up', trace: arm.trace.filter((m) => m.t >= (arm.lowAt ?? t) - 0.15), max: p, counted: !real, upStart: arm.lowAt ?? t, leftTop: 0, waiting: false, top: false });
+        // A new movement starts, so its mistakes can no longer belong to the last rep.
+        Object.assign(arm, { dir: 'up', rep: null, trace: arm.trace.filter((m) => m.t >= (arm.lowAt ?? t) - 0.15), max: p, counted: !real, upStart: arm.lowAt ?? t, leftTop: 0, waiting: false, top: false });
         if (real) this.lastMove = t;
       }
     } else {
@@ -402,6 +443,13 @@ export class Coach {
       if (arm.turnAt !== null && t - arm.turnAt >= 0.06) {
         arm.turnAt = null;
         if (!arm.counted) {
+          const twin = this.arms[side === 'L' ? 'R' : 'L'];
+          // A hidden arm that turns around first says nothing while the other one is clearly seen on its way up.
+          if (arm.guess && this.ex.bilateral && twin.dir === 'up' && !twin.guess && t - twin.seen < 0.1) {
+            Object.assign(arm, { dir: 'low', min: p, lowAt: t, counted: true });
+            arm.faults.clear();
+            return;
+          }
           if (arm.waiting) {
             // The arm that stayed behind made the mistake. The arm that went up carries it into the judgement.
             this.fault(side === 'L' ? 'R' : 'L', 'oneArm', t, events, arm);
@@ -413,6 +461,7 @@ export class Coach {
           if (this.lessons) (this.peaks ??= []).push(peak);
           else if (this.learned?.peak && !this.moved() && peak < this.learned.peak - 0.07) this.fault(side, 'top', t, events, arm);
         }
+        if (arm.rep && !arm.rep.faults.includes('tooWide') && this.wide(arm, true)) this.fault(side, 'tooWide', t, events, arm);
         const gaps = arm.trace.filter((m) => m.p > 0.9 && m.handGap).map((m) => m.handGap).sort((a, b) => a - b);
         if (this.ex.top && gaps.length >= 5 && gaps[Math.floor(gaps.length * 0.2)] > this.ex.top && arm.rep) this.fault(side, 'tooWide', t, events, arm);
         Object.assign(arm, { dir: 'low', min: p, lowAt: t });
@@ -506,7 +555,9 @@ export class Coach {
 
   sameRep(arm, side) {
     const l = this.lastRep;
-    return l.arm !== null && l.arm !== side && arm.upStart < l.t;
+    if (l.arm === null || l.arm === side) return false;
+    // On two-arm lifts an arm that follows shortly after, while the first one is still up, is the same rep.
+    return arm.upStart < l.t || (!!this.ex.bilateral && this.arms[l.arm].dir === 'up' && arm.upStart - l.t < 0.8);
   }
 
   judge(arm, side, t, events) {
@@ -516,6 +567,10 @@ export class Coach {
     // A mistake that is happening right now also counts, even if it only just started.
     for (const [id, from] of Object.entries(arm.since)) if (id !== 'uneven' && t - from >= 0.07 && !arm.faults.has(id)) this.fault(side, id, t, events, arm);
     if (!arm.faults.has('grip') && this.wrongGrip(arm, t, this.sameRep(arm, side) ? 3 : 2)) this.fault(side, 'grip', t, events, arm);
+    if (!arm.faults.has('tooWide') && this.wide(arm)) this.fault(side, 'tooWide', t, events, arm);
+    if (!arm.faults.has('tooWide') && arm.max < FULL && this.wide(arm, true)) this.fault(side, 'tooWide', t, events, arm);
+    // Hands that go out wide stop lower, so that is not a half rep as well.
+    if (arm.faults.has('tooWide')) arm.faults.delete('top');
     // Two hands that move together are judged together.
     const twin = this.arms[side === 'L' ? 'R' : 'L'];
     if (!arm.faults.has('grip') && twin.dir === 'up' && twin.p > 0.5 && this.wrongGrip(twin, t, 2)) { arm.palm = twin.palm; this.fault(side, 'grip', t, events, arm); }

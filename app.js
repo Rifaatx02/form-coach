@@ -3,6 +3,7 @@ import { EXERCISES, GROUPS } from './exercises.js';
 import { HALFWAY, PRAISE, reason, talk } from './coach.js';
 import { pose } from './demo.js';
 import { rig, drawBody, pace } from './body.js';
+import { drawXray } from './xray.js';
 
 const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models';
@@ -28,20 +29,14 @@ function fit(canvas) {
   return [g, w, h];
 }
 
-function bones(g, at, vis, color, red, width) {
+function bones(g, at, color, red, width) {
   g.lineCap = 'round';
   g.lineWidth = width;
   for (const isRed of [false, true]) for (const [a, b, part] of BONES) {
-    if (red.includes(part) !== isRed || vis(a) < 0.1 || vis(b) < 0.1) continue;
-    // Estimated parts are dashed and lighter.
-    const sure = Math.min(vis(a), vis(b)) >= 0.4;
-    g.globalAlpha = sure ? 1 : 0.6;
-    g.setLineDash(sure ? [] : [width * 1.5, width * 2]);
+    if (red.includes(part) !== isRed) continue;
     g.strokeStyle = isRed ? COLORS.bad : color;
     g.beginPath(); g.moveTo(...at(a)); g.lineTo(...at(b)); g.stroke();
   }
-  g.globalAlpha = 1;
-  g.setLineDash([]);
 }
 
 // Simple stick figure for phones without WebGL 2.
@@ -50,7 +45,7 @@ function stick(canvas, pts, { live = 0, red = [], mirror = false }) {
   const k = Math.min(h / 1.9, w / 1.6), m = mirror ? -1 : 1;
   const at = (i) => [w / 2 + pts[i].x * k * m, h * 0.68 + pts[i].y * k];
   const color = live ? COLORS.good : COLORS.idle;
-  bones(g, at, () => 1, color, red, Math.max(3, k * 0.05));
+  bones(g, at, color, red, Math.max(3, k * 0.05));
   const [ax, ay] = at(7), [bx, by] = at(8);
   g.fillStyle = color;
   g.beginPath(); g.arc((ax + bx) / 2, (ay + by) / 2, k * 0.1, 0, 7); g.fill();
@@ -129,8 +124,9 @@ const briefed = new Set();
 
 /* ---------- Pose model ---------- */
 
-// The most exact body model first. Phones that are too slow for it switch to the smaller one and remember that.
-let filesPromise = null, size = localStorage.getItem('form-coach-model') || 'heavy';
+// The most exact body model first. About ten pictures a second are enough for it: on real video it judges width and grip better
+// than the smaller one does at full speed. Phones that are too slow for it switch to the smaller one and remember that.
+let filesPromise = null, size = localStorage.getItem('form-coach-model-2') || 'heavy';
 const loaded = {};
 const files = () => (filesPromise ??= (async () => {
   const lib = await import(`${LIB}/vision_bundle.mjs`);
@@ -156,32 +152,35 @@ const loadHand = () => load('hand', ({ lib, set }) => gpuOrCpu((delegate) => lib
 function checkSpeed(r, ms) {
   r.speed = r.speed ? r.speed * 0.95 + ms * 0.05 : ms;
   r.frames = (r.frames || 0) + 1;
-  if (size !== 'heavy' || r.frames < 60 || r.speed < 60 || r.switching) return;
+  if (size !== 'heavy' || r.frames < 60 || r.speed < 95 || r.switching) return;
   r.switching = true;
   loadBody('full').then((m) => {
     size = 'full';
-    localStorage.setItem('form-coach-model', size);
+    localStorage.setItem('form-coach-model-2', size);
     r.model = m;
   }).catch(console.warn);
 }
 
-// Cuts out one hand from the full camera picture and reads its direction. Left and right take turns.
+// The frame that is being checked. The X-ray is drawn on this same frame, so the bones and the picture fit exactly.
+const snap = $('frame');
+// Cuts out one hand from the camera picture and reads its direction. Left and right take turns.
+// From the side only the nearer hand can be read, so it gets all the attention.
 const cut = document.createElement('canvas');
 cut.width = cut.height = 256;
 function lookAtHand(r, flat, world, vis, now) {
   if (!r.hand || now - (r.handAt ?? 0) < 60) return;
   r.handAt = now;
-  r.side = r.side === 'L' ? 'R' : 'L';
+  r.side = r.coach.turn > 45 && r.coach.near ? r.coach.near : r.side === 'L' ? 'R' : 'L';
   const [el, wr, pinky, index] = r.side === 'L' ? [13, 15, 17, 19] : [14, 16, 18, 20];
   if (vis[wr] < 0.1) return;
-  const W = video.videoWidth, H = video.videoHeight, px = (i) => ({ x: flat[i].x * W, y: flat[i].y * H });
+  const W = snap.width, H = snap.height, px = (i) => ({ x: flat[i].x * W, y: flat[i].y * H });
   const s = px(11), o = px(12), h = px(23), a = px(wr), b = px(pinky), c = px(index);
   const torso = Math.hypot(s.x - h.x, s.y - h.y);
   const box = Math.max(60, Math.hypot(s.x - h.x, s.y - h.y, o.x - s.x) * 0.62);
   const x = (a.x + b.x + c.x) / 3 - box / 2, y = (a.y + b.y + c.y) / 3 - box / 2;
   const g = cut.getContext('2d');
   g.fillRect(0, 0, 256, 256);
-  g.drawImage(video, x, y, box, box, 0, 0, 256, 256);
+  g.drawImage(snap, x, y, box, box, 0, 0, 256, 256);
   let res;
   try { res = r.hand.detect(cut); } catch (e) { console.warn(e); return; }
   // Unsure readings are often the wrong way round, so they are left out.
@@ -191,7 +190,9 @@ function lookAtHand(r, flat, world, vis, now) {
   const found = { x: x + at(0).x, y: y + at(0).y }, other = px(r.side === 'L' ? 16 : 15);
   const away = Math.hypot(found.x - a.x, found.y - a.y);
   if (away > torso * 0.4 || away > Math.hypot(found.x - other.x, found.y - other.y)) return;
-  r.coach.hand(r.side, readHand(res.worldLandmarks[0], world, r.side, { elbow: px(el), wrist: a, heel: at(0), middle: at(9), torso }), now / 1000);
+  (r.hands ??= {})[r.side] = { t: now, from: [a.x, a.y], pts: res.landmarks[0].map((q) => [x + q.x * box, y + q.y * box]) };
+  const match = res.handedness[0][0].categoryName === (r.side === 'L' ? 'Left' : 'Right');
+  r.coach.hand(r.side, { match, ...readHand(res.worldLandmarks[0], world, r.side, { elbow: px(el), wrist: a, heel: at(0), middle: at(9), torso }) }, now / 1000);
 }
 
 /* ---------- Workout ---------- */
@@ -208,7 +209,7 @@ async function openCamera(r) {
   if (run !== r) { stream.getTracks().forEach((t) => t.stop()); return; }
   r.stream = stream;
   video.srcObject = stream;
-  for (const el of [video, $('overlay')]) el.classList.toggle('mirror', facing === 'user');
+  for (const el of [video, snap, $('overlay')]) el.classList.toggle('mirror', facing === 'user');
   await video.play();
 }
 
@@ -276,25 +277,25 @@ function tick(now) {
   r.n = (r.n || 0) + 1;
   // On the home screen some bodies show their back. Here they face the same way as the person.
   const face = r.ex.yaw > 120 ? 20 - r.ex.yaw : 0;
-  if (!r.person) {
-    fit($('demo'));
-    demo($('figure'), r.key, now, face);
-  } else if (r.n % 3 === 0) {
-    demo($('demo'), r.key, now, face, { fade: 0 });
-  }
+  if (r.n % 3 === 0) demo($('demo'), r.key, now, face, { fade: 0 });
   if (!r.model || video.readyState < 2 || video.currentTime === r.lastFrame) return;
   r.lastFrame = video.currentTime;
   let res;
   const began = performance.now();
-  try { res = r.model.detectForVideo(video, now); } catch (e) { console.error(e); return; }
+  const g = $('overlay'), ctx = g.getContext('2d');
+  if (snap.width !== video.videoWidth || snap.height !== video.videoHeight) {
+    // First frame, or the phone was turned. Positions in the old picture mean nothing in the new one.
+    snap.width = g.width = video.videoWidth; snap.height = g.height = video.videoHeight;
+    r.points = null; r.hands = {}; r.coach.smooth = null;
+  }
+  snap.getContext('2d').drawImage(video, 0, 0);
+  try { res = r.model.detectForVideo(snap, now); } catch (e) { console.error(e); return; }
   checkSpeed(r, performance.now() - began);
   const world = res.worldLandmarks[0], flat = res.landmarks[0];
-  const g = $('overlay');
-  if (g.width !== video.videoWidth || g.height !== video.videoHeight) { g.width = video.videoWidth; g.height = video.videoHeight; }
-  const ctx = g.getContext('2d');
   ctx.clearRect(0, 0, g.width, g.height);
 
   if (!world) {
+    r.points = null;
     if (now - (r.seenAt ?? -9e9) > 1000) r.person = false;
     hint(r, now, 'I cannot see you. Step into the camera view');
     show(r, { state: 'none', ...r.coach.finish(now / 1000, [], {}) }, now);
@@ -307,22 +308,30 @@ function tick(now) {
     const off = Math.max(-flat[i].x, flat[i].x - 1, -flat[i].y, flat[i].y - 1);
     return off > 0.1 ? -1 : off > 0.02 ? Math.min(0.3, p.visibility ?? 1) : p.visibility ?? 1;
   });
-  if (r.ex.palm || r.ex.wrist || r.coach.hidden.length) lookAtHand(r, flat, r.coach.smooth ?? world, vis, now);
+  // Fast phones read the hands in every exercise, so the X-ray shows real fingers.
+  if (r.ex.palm || r.ex.wrist || r.coach.hidden.length || r.speed < 45) lookAtHand(r, flat, r.coach.smooth ?? world, vis, now);
   const out = r.coach.update(world, vis, now / 1000);
-  const color = out.state === 'live' ? COLORS.good : COLORS.idle;
-  // Extra smoothing for the picture only. The form check uses the faster points.
-  const k = 1 - Math.exp(-Math.min(300, now - (r.drawn ?? 0)) / 90);
-  r.drawn = now;
-  const sm = r.coach.smooth ?? world;
-  r.shown ??= sm.map((p) => ({ ...p }));
-  r.shown.forEach((p, i) => { for (const a of ['x', 'y', 'z']) p[a] += (sm[i][a] - p[a]) * k; });
-  r.live = (r.live ?? 0) + ((out.state === 'live' ? 1 : 0) - (r.live ?? 0)) * k;
-  body($('figure'), r.key, r.shown, { live: r.live, red: out.red, mirror: facing === 'user', vis });
-  bones(ctx, (i) => [flat[i].x * g.width, flat[i].y * g.height], (i) => vis[i], color, out.red, g.width * 0.008);
+  xray(r, ctx, flat, vis, out, now);
 
   if (out.state === 'frame') hint(r, now, 'Step back. I need to see your arms and hips');
   else { r.missing = now; r.hints = 0; }
   show(r, out, now);
+}
+
+function xray(r, ctx, flat, vis, out, now) {
+  const { width: W, height: H } = snap, d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const raw = flat.map((q) => [q.x * W, q.y * H]), mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const size = Math.max(d(mid(raw[11], raw[12]), mid(raw[23], raw[24])), d(raw[11], raw[12]) * 1.25);
+  r.size = r.points ? r.size + (size - r.size) * 0.08 : size;
+  // Small jitter is smoothed away. Real movement is followed at once, so the bones stay on the body.
+  r.points = r.points ? raw.map((q, i) => { const o = r.points[i], k = Math.min(1, 0.35 + (d(q, o) / r.size) * 14); return [o[0] + (q[0] - o[0]) * k, o[1] + (q[1] - o[1]) * k]; }) : raw;
+  // A hand is read a few times a second. In between it moves along with the wrist.
+  const hands = {};
+  for (const [side, wr] of [['L', 15], ['R', 16]]) {
+    const h = r.hands?.[side];
+    if (h && now - h.t < 320) hands[side] = h.pts.map((q) => [q[0] + raw[wr][0] - h.from[0], q[1] + raw[wr][1] - h.from[1]]);
+  }
+  drawXray(ctx, r.points, vis, { S: r.size, hands, red: out.red, live: out.state === 'live', turn: r.coach.turn ?? 0, muscles: out.state === 'live' ? r.ex.muscles : [], effort: out.p || 0 });
 }
 
 function hint(r, now, text) {
@@ -441,16 +450,24 @@ function help(r, out, now) {
     voice.speak(r.ex.live.toString().includes('bendOver') ? talk(r.key, 'bendOver').full : `Get into the start position first. ${r.ex.setup}`, 'cue');
   }
   if (out.state === 'live' && !coach.restFrom) {
+    r.outFrom = coach.outside?.length ? r.outFrom ?? now : null;
+    if (r.outFrom && now - r.outFrom > 900 && free && r.outSet !== coach.sets.length) {
+      r.outSet = coach.sets.length;
+      const text = `Your ${coach.outside.length > 1 ? 'hands leave' : `${coach.outside[0] === 'L' ? 'left' : 'right'} hand leaves`} the picture. Move the phone back a little${innerHeight > innerWidth ? ', or turn it on its side' : ''}.`;
+      voice.speak(text, 'cue');
+      r.note = { text: 'Your hand leaves the picture', until: now + 6000 };
+    }
     // Grip and width can only be checked from the front.
     const side = r.ex.palm && coach.turn > 48, moved = coach.moved(), leans = coach.leansOff();
     if (moved) r.note = { text: 'Phone moved. Not comparing with your form', until: now + 500 };
     r.angleFrom = side || moved || leans ? r.angleFrom ?? now : null;
     if (r.angleFrom && now - r.angleFrom > 2500 && free && now > (r.angleAt ?? 0)) {
       r.angleAt = now + 45000;
-      voice.speak(side ? "I'm seeing you from the side, so I can't check your grip or your width. Move the phone more in front of you, so I can see both hands."
+      voice.speak(side && r.ex.wide ? "I'm seeing you from the side. I can check your nearer hand and your width, but not everything. For a full check, move the phone more in front of you."
+        : side ? "I'm seeing you from the side, so I can't check your grip or your width. Move the phone more in front of you, so I can see both hands."
         : moved ? 'The phone is not where it was when you showed me your form. Move it back, or teach me again from here.'
           : 'Your body angle is different from when you taught me. If you moved the phone or the bench, teach me again. If not, set your position like last time.', 'cue');
-      r.note = { text: side ? 'Move the phone in front of you' : moved ? 'Phone moved since I learned your form' : 'Different angle than when you taught me', until: now + 7000 };
+      r.note = { text: side ? 'Seen from the side: checking less' : moved ? 'Phone moved since I learned your form' : 'Different angle than when you taught me', until: now + 7000 };
     }
   }
   // The grip matters here, but the hands are not readable.

@@ -10,6 +10,7 @@
 // ready: is the arm in position for this exercise.   live: mistakes that can be seen at any moment.
 // palm: 'up', 'forward', 'down' or 'side' (hammer), judged once p is above palmFrom. Needs a view from the front.
 // handGap, elbowGap: distance between hands and elbows, in shoulder widths. wide = handGap - elbowGap.
+// wide: check the hand gap over the whole press (dumbbells).
 // wrist: largest allowed bend of the wrist. vis: how hidden an arm may be. soft: mistakes that are explained
 // but do not cancel the rep, because one camera cannot measure them exactly.
 // bench: wanted lean of the body. pose / opts: the demo movement in demo.js.
@@ -25,10 +26,11 @@ const FEET = 'Put the phone past your feet, higher than the bench, pointing at y
 
 const press = (bench, flare = 88, top = 1.95) => ({
   top, teachIf: ({ low }) => (low && low.upperToTorso > (bench === 45 ? 76 : bench > 100 ? 86 : 80) ? 'flare' : null),
-  bilateral: true, place: BENCH, bench, fast: 0.18,
-  ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > -0.08,
-  progress: (m) => ramp(m.wristAboveShoulder, 0.2, 0.43),
-  live: (m) => [m.p < 0.4 && m.upperToTorso > flare && 'flare', m.foreToUp > 48 && 'stackWrist',
+  bilateral: true, place: BENCH, bench, fast: 0.18, wide: true,
+  ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > -0.16,
+  // From low down a raised hand looks lower than it is. A clearly raised hand on a straight arm is also the top.
+  progress: (m) => Math.max(ramp(m.wristAboveShoulder, 0.2, 0.43), m.wristAboveShoulder > 0.25 ? Math.min(0.95, ramp(m.elbow, 93, 137)) : 0),
+  live: (m) => [m.low < 0.03 && m.flare > flare && 'flare', m.tilt > (m.p > 0.1 ? 48 : 64) && 'stackWrist',
     m.wide > 0.6 && 'tooWide', m.p > 0.9 && m.handGap > 2.5 && 'tooWide', m.p < 0.2 && m.handGap > 2.85 && 'tooWide'],
   soft: ['flare', 'stackWrist'], vis: 0.2, palm: 'forward',
   pose: 'press', yaw: 38, grip: 'side',
@@ -86,7 +88,7 @@ export const EXERCISES = {
     setup: 'Set the bench to about 45 degrees, or a little lower. Back flat on the pad, feet on the floor, dumbbells above your upper chest.' },
   decline: { group: 'Chest', name: 'Decline chest press', works: 'Lower chest and triceps', muscles: ['chest', 'triceps'], ...press(110),
     setup: 'Set the bench so your head is lower than your hips. Hook your feet in tight, and hold the dumbbells above your lower chest. Ask someone to hand you the dumbbells and take them back.' },
-  benchbar: { group: 'Chest', name: 'Barbell bench press', works: 'Chest and triceps', muscles: ['chest', 'triceps'], ...press(90, 88, 2.5), gear: 'barbell',
+  benchbar: { group: 'Chest', name: 'Barbell bench press', works: 'Chest and triceps', muscles: ['chest', 'triceps'], ...press(90, 88, 2.5), wide: false, gear: 'barbell',
     setup: 'Lie flat with your eyes under the bar. Hands a little wider than your shoulders, shoulder blades together, feet on the floor. Use safety arms or a spotter.' },
   fly: { group: 'Chest', name: 'Flat dumbbell fly', works: 'Chest', muscles: ['chest'], ...fly(90),
     setup: 'Set the bench flat. Hold the dumbbells above your chest, palms facing each other, with a small bend in your elbows.' },
