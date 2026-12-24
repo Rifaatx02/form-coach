@@ -43,7 +43,7 @@ const gripFor = (c) => (c.want === 'side' ? {
   tip: 'Keep your knuckles facing forward for the whole rep.',
 } : {
   short: 'Turn your palms forward, not sideways',
-  full: `Your ${c.both ? 'fists are' : `${c.side} fist is`} turned sideways. That's a hammer press. Turn your palms forward, towards your feet, with your thumbs pointing at each other.`,
+  full: `Your ${c.both ? 'fists are' : `${c.side} fist is`} turned sideways. That's a hammer press. Turn your palms ${c.lying ? 'forward, towards your feet' : 'forward, away from you'}, with your thumbs pointing at each other.`,
   why: 'Turning the fist sideways brings your elbows in and moves the work away from your chest and side shoulders.',
   tip: 'Imagine you are holding one long bar with both hands.',
 });
@@ -653,6 +653,13 @@ const EDIT = {
 };
 EDIT.onearm = EDIT.row;
 const BODY = { short: 'Slower on the way down', full: "You're dropping down too fast. Lower your body slowly. Count two seconds: one, two.", tip: 'Lower yourself as if you must not make a sound.' };
+// With a loaded bar over the chest, nobody should move their hands. Rack it first.
+const RACK = {
+  tooWide: { short: 'Too wide. Finish, then rack the bar', full: 'Your grip is too wide. Finish this rep, rack the bar, then move your hands in a little.', tip: 'Use the rings on the bar to find the same width every time.' },
+  tooNarrow: { short: 'Too close. Finish, then rack the bar', full: 'Your grip is closer than before. Finish this rep, rack the bar, then move your hands out a little.' },
+  grip: { short: 'Wrong grip. Rack the bar first', full: 'Your grip looks wrong. Rack the bar first, then take it with your palms towards your feet and your thumbs around the bar.' },
+  empty: { short: 'Rack the bar. Thumbs around it', full: 'Your hand looks open. Rack the bar, and wrap your thumbs around it before the next rep.' },
+};
 const NO_DUMBBELLS = ['benchbar', 'barcurl', 'pushup', 'pulldown', 'pullup', 'cablerow', 'pushdown', 'dip'];
 
 // Two or three words that say why a rep did not count.
@@ -664,10 +671,16 @@ const REASON = {
 export const reason = (key, id) => (id === 'grip' && EXERCISES[key].palm !== 'up' ? (key === 'hammer' ? 'Thumbs up' : EXERCISES[key].palm === 'side' ? 'Palms facing each other' : `Palms ${EXERCISES[key].palm || 'as before'}`) : key === 'cablerow' && id === 'leanBack' ? 'Sit tall' : REASON[id] || 'Watch your form');
 
 export const talk = (key, id, about = {}) => {
-  const c = { side: 'left', both: true, want: EXERCISES[key].palm, ...about };
+  const ex = EXERCISES[key], c = { side: 'left', both: true, want: ex.palm, lying: !!ex.bench, ...about };
   const words = (TALK[key]?.[id] || TALK[SAME[key]]?.[id] || COMMON[id])?.(c);
   let edit = EDIT[key]?.[id];
   if (edit === 'body') edit = BODY;
+  // Width advice for lifts where the wrists do not belong above the elbows.
+  if (id === 'tooWide' && !['press', 'shoulder', 'arnold', 'pushup'].includes(ex.pose)) edit = { short: 'Hands too wide', full: 'Your hands are wider than in your good reps. Bring them in to the same width.', why: 'The same width on every rep keeps the work in the same muscle.', tip: 'Set your hands before the first rep, and keep them there.' };
+  if (id === 'tooNarrow' && !['press', 'shoulder', 'arnold', 'pushup'].includes(ex.pose)) edit = { short: 'Hands too close', full: 'Your hands are closer than in your good reps. Open them to the same width.', why: 'The same width on every rep keeps the work in the same muscle.' };
+  if (id === 'tooNarrow' && key === 'closegrip') edit = { why: 'Hands that are too close bend your wrists and strain them.' };
+  if (key === 'benchbar' && RACK[id]) edit = RACK[id];
+  if (key === 'pushup' && id === 'tooWide') edit = { full: 'Your hands are too wide. Put them just outside your shoulders, so your forearms point straight up at the bottom.', tip: 'Set your hands before you start, right below your shoulders.' };
   if (id === 'uneven' && NO_DUMBBELLS.includes(key)) edit = { full: `Your ${c.side} arm is behind the other one. Slow down, and move both arms together at the same speed.` };
   return { ...words, ...edit };
 };

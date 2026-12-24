@@ -27,7 +27,7 @@ function run(key, { reps = 6, period = 2.6, opts = {}, lo = 0, hi = 1, alt = fal
     if (hand && Math.round(t * 24) % 4 === 0) for (const s of ['L', 'R']) c.hand(s, { palm: 0, bend: 10, open: false, ...hand, ...(hand.noise ? { palm: hand.palm + rnd() * hand.noise } : {}) }, t);
     ev.push(...c.update(w, v, t).events);
   }
-  return { c, ev, tries: ev.filter((e) => e.type === 'rep' || (e.type === 'miss' && !e.late)).length, reps: ev.filter((e) => e.type === 'rep').length, clean: ev.filter((e) => e.type === 'rep' && e.clean).length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
+  return { c, ev, tries: ev.filter((e) => e.type === 'rep' || (e.type === 'miss' && !e.late)).length, reps: ev.filter((e) => e.type === 'rep').length - ev.filter((e) => e.type === 'miss' && e.late).length, clean: ev.filter((e) => e.type === 'rep' && e.clean).length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
 }
 // The demo position where the coach reads a given progress.
 const find = (k, want) => { for (let q = 0; q <= 1; q += 0.01) if (measure(pose(k, q), vis, k).arms.L.p >= want) return q; return 1; };
@@ -91,7 +91,7 @@ for (const k of ['curl', 'hammer', 'shoulder', 'lateral']) { // lifting a hand t
     w[14] = el; w[16] = { x: el.x + 0.05, y: el.y + 0.26 * Math.cos(a + 1.6 * q), z: el.z - 0.26 * Math.sin(a + 1.6 * q) * 0.6 };
     ev.push(...c.update(w, vis, t).events);
   }
-  check(`${k}: just lifting a hand is not a rep`, !ev.some((e) => e.type === 'rep'), run(k, { reps: 1 }));
+  check(`${k}: just lifting a hand is not a rep`, !c.sets.concat(c.set).some((s) => s.reps), run(k, { reps: 1 }));
 }
 r = run('curl', { hi: 0.45, idle: 12 });
 const mm = mistakes(r.c.sets); check('mistakes are listed per rep', mm[0]?.id === 'top' && mm[0].reps === 6 && r.sets[0].log.length === 6 && r.sets[0].focus === 'top', r);
@@ -113,7 +113,7 @@ const script = (key, parts, hand) => { // parts: [seconds, (0..1) => points]
     if (hand && n++ % 4 === 0) for (const s of ['L', 'R']) c.hand(s, { palm: 0.9, bend: 5, open: false }, t);
     ev.push(...c.update(w, vis, t).events);
   }
-  return { c, ev, reps: ev.filter((e) => e.type === 'rep').length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
+  return { c, ev, reps: ev.filter((e) => e.type === 'rep').length - ev.filter((e) => e.type === 'miss' && e.late).length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
 };
 const reps5 = (k, o) => [13, (x, q) => pose(k, wave(q, 2.6), o)];
 for (const k of ['row', 'onearm', 'rear', 'kickback']) {
@@ -157,14 +157,14 @@ const teach = (k, o = {}) => {
   for (let t = -1, n = 0; t < 16; t += 1 / 24) {
     if (h !== null && n++ % 4 === 0) for (const s of ['L', 'R']) c.hand(s, { palm: h, bend: 5, open: false }, t);
     const w = pose(k, wave(Math.max(0, t), 3), { yaw: Math.min(25, EXERCISES[k].yaw), ...o }).map((a) => ({ x: a.x + rnd() * 0.012, y: a.y + rnd() * 0.012, z: a.z + rnd() * 0.024 }));
-    for (const e of c.update(w, vis, t).events) if (e.type === 'learned') got = e.learned;
+    for (const e of c.update(w, vis, t).events) if (e.type === 'learned') got = e.learned; else if (e.type === 'refused') teach.refused = e.id;
   }
   return got;
 };
 const after = (k, learned, o) => {
   const c = new Coach(k, { learned }), ev = [];
   for (let t = -1; t < 15; t += 1 / 24) ev.push(...c.update(pose(k, wave(Math.max(0, t), 3), { yaw: Math.min(25, EXERCISES[k].yaw), ...o }).map((a) => ({ x: a.x + rnd() * 0.012, y: a.y + rnd() * 0.012, z: a.z + rnd() * 0.024 })), vis, t).events);
-  return { reps: ev.filter((e) => e.type === 'rep').length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], ev };
+  return { reps: ev.filter((e) => e.type === 'rep').length - ev.filter((e) => e.type === 'miss' && e.late).length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], ev };
 };
 const own = {};
 for (const k of Object.keys(EXERCISES)) {
@@ -174,4 +174,17 @@ for (const k of Object.keys(EXERCISES)) {
 for (const [k, o] of [['incline', { flare: 85 }], ['chest', { flare: 85 }], ['decline', { flare: 85 }], ['closegrip', { flare: 50 }], ['incline', { tilt: 28 }], ['shoulder', { tilt: 28 }], ['curl', { drift: 34 }], ['pushdown', { drift: 34 }], ['skull', { drop: 32 }], ['triceps', { drop: 34 }], ['lateral', { bend: 50 }], ['row', { lean: 32 }], ['kickback', { drop: 26 }], ['fly', { bend: 110 }]]) {
   if (own[k]) { r = after(k, own[k], o); check(`${k}: after learning, ${JSON.stringify(o)} does not count`, r.reps <= 1, r); }
 }
+// From the second trainer review
+for (const [k, o, id] of [['chest', { flare: 88 }, 'flare'], ['incline', { flare: 88 }, 'flare'], ['fly', { bend: 105 }, 'bentArms'], ['shoulder', { lean: -19 }, 'leanBack'], ['pushup', { sag: 21 }, 'hipsSag'], ['lateral', { bend: 52 }, 'bentArms'], ['triceps', { drop: 40 }, 'elbowUp']]) {
+  teach.refused = null; const g = teach(k, o); check(`${k}: does not learn bad form (${id})`, !g && [id, null].includes(teach.refused), run(k, { reps: 1 }));
+}
+const mixed = (k, badRep, o, extra = {}) => { // one bad rep between good ones: only that rep is refused
+  const c = new Coach(k); for (let t = -1; t < 15; t += 1 / 24) { const q = Math.max(0, t); c.update(pose(k, wave(q, 3), { yaw: 15, ...(Math.floor(q / 3) === badRep ? o : extra) }).map((a) => ({ x: a.x + rnd() * 0.01, y: a.y + rnd() * 0.01, z: a.z + rnd() * 0.02 })), vis, t); }
+  return c.set.log.map((x) => (x.counted ? 1 : 0)).join('');
+};
+let mx = mixed('lateral', 1, { high: 128 }); check('lateral: only the bad rep is refused', mx === '10111', { faults: [mx] });
+r = run('arnold', { period: 6 }); check('arnold: slow correct reps count', r.reps === 6, r);
+for (const k of ['inclinecurl', 'preacher']) { r = run(k, { hand: { palm: 0 } }); check(`${k}: hammer grip is seen from the recommended place`, r.reps === 0 && r.faults.includes('grip'), r); }
+for (const k of Object.keys(EXERCISES)) for (const period of [2.6, 4, 6]) { r = run(k, { period }); check(`${k}: correct reps count at ${period} s`, r.reps === 6, r); }
+check('barbell bench: never tells you to move your hands under the bar', ['tooWide', 'tooNarrow', 'grip', 'empty'].every((id) => /rack the bar/i.test(talk('benchbar', id).full)), run('benchbar', { reps: 1 }));
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);

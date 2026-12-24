@@ -343,6 +343,12 @@ function show(r, out, now) {
   const fault = faults.find((e) => e.id === miss?.id) ?? faults[0];
   const set = out.events.find((e) => e.type === 'set');
   const lesson = out.events.find((e) => e.type === 'lesson'), learned = out.events.find((e) => e.type === 'learned');
+  const refused = out.events.find((e) => e.type === 'refused'), unseen = out.events.some((e) => e.type === 'unseen');
+  if (refused) {
+    r.note = { text: 'Not saved. Fix this and show me again', until: now + 8000 };
+    voice.speak(`I won't learn this one, because there is a mistake in it. ${talk(r.key, refused.id).full} Then show me five new reps.`, 'cue');
+  }
+  if (unseen) r.note = { text: 'I need to see both hands from the front to learn this', until: now + 5000 };
   if (learned) {
     forms[r.key] = learned.learned;
     write('form-coach-forms', forms);
@@ -362,7 +368,7 @@ function show(r, out, now) {
   if (rep) {
     const left = r.goal - rep.n;
     if (!said) {
-      const goal = lesson ? (lesson.n < lesson.of ? `. ${lesson.of - lesson.n} more to learn` : '') : !r.goal ? '' : left === 0 ? '. Target reached. Well done.' : left === 1 ? '. One more.' : left === 3 && r.goal > 5 ? '. Three more.' : '';
+      const goal = lesson && !refused ? (lesson.n < lesson.of ? `. ${lesson.of - lesson.n} more to learn` : '') : !r.goal ? '' : left === 0 ? '. Target reached. Well done.' : left === 1 ? '. One more.' : left === 3 && r.goal > 5 ? '. Three more.' : '';
       // A clean rep right after a correction gets praise.
       const praise = !goal && rep.clean && r.fixing ? `. ${PRAISE[r.praise++ % PRAISE.length]}` : '';
       if (rep.clean) r.fixing = null;
@@ -436,13 +442,15 @@ function help(r, out, now) {
   }
   if (out.state === 'live' && !coach.restFrom) {
     // Grip and width can only be checked from the front.
-    const side = r.ex.palm && coach.turn > 48, moved = coach.moved();
-    r.angleFrom = side || moved ? r.angleFrom ?? now : null;
+    const side = r.ex.palm && coach.turn > 48, moved = coach.moved(), leans = coach.leansOff();
+    if (moved) r.note = { text: 'Phone moved. Not comparing with your form', until: now + 500 };
+    r.angleFrom = side || moved || leans ? r.angleFrom ?? now : null;
     if (r.angleFrom && now - r.angleFrom > 2500 && free && now > (r.angleAt ?? 0)) {
       r.angleAt = now + 45000;
       voice.speak(side ? "I'm seeing you from the side, so I can't check your grip or your width. Move the phone more in front of you, so I can see both hands."
-        : 'The phone is not where it was when you showed me your form. Move it back, or teach me again from here.', 'cue');
-      r.note = { text: side ? 'Move the phone in front of you' : 'Phone moved since I learned your form', until: now + 7000 };
+        : moved ? 'The phone is not where it was when you showed me your form. Move it back, or teach me again from here.'
+          : 'Your body angle is different from when you taught me. If you moved the phone or the bench, teach me again. If not, set your position like last time.', 'cue');
+      r.note = { text: side ? 'Move the phone in front of you' : moved ? 'Phone moved since I learned your form' : 'Different angle than when you taught me', until: now + 7000 };
     }
   }
   // The grip matters here, but the hands are not readable.
