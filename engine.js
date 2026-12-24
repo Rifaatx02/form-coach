@@ -67,8 +67,12 @@ const SHOW = 0.9;         // keep a fault red for at least this long
 const SWING = 0.3;        // progress change that means the arm turned around
 const FULL = 0.85;        // progress needed at the top
 const SIDE_ON = 45;       // turned further than this, grip cannot be read
-const WIDE_FRONT = 4.4;   // hand gap at the bottom plus at the top of a dumbbell press. Real presses: 3.3 to 3.9, too wide: 4.8 to 5.3
-const WIDE_SIDE = 1.05;   // the same at the bottom, from the side, where the gap looks smaller. Real: 0.3 to 0.9, too wide: 1.2 to 1.6
+/* Hand gap at the bottom plus at the top of a press, in shoulder widths. Above the limit the hands are too wide.
+   Measured on a real lifter with both body models, close up and further away:
+   exact model, front: correct up to 3.65, wide from 4.16. Side: correct up to 1.76, wide from 2.25.
+   small model, front: correct up to 3.16, wide from 3.74. Side: correct up to 2.06, wide from 2.64.
+   Between front (turned 30 degrees) and side (65) the limit moves gradually, so no camera place is left out. */
+const WIDE = { heavy: [3.9, 2.0], full: [3.45, 2.35] };
 const LESSONS = 5;        // clean reps needed to learn someone's form
 // Smallest difference from the learned form that counts as a mistake (degrees, or shoulder widths for the gaps).
 // A real lifter's correct reps differ by about half of this, even with a moving camera.
@@ -168,7 +172,8 @@ export function readHand(hand, w, side, flat) {
 
 export class Coach {
   // learned: the person's own correct form, from teach mode. teach: collect it now.
-  constructor(key, { learned = null, teach = false } = {}) {
+  constructor(key, { learned = null, teach = false, model = 'heavy' } = {}) {
+    this.model = model; // which body model is running: they measure widths differently
     this.learned = learned;
     this.lessons = teach ? [] : null;
     this.turn = null;
@@ -247,9 +252,9 @@ export class Coach {
       if (this.bentWrist(arm, t)) live.push([s, 'wrist']);
       if (this.emptyHand(arm, t)) live.push([s, 'empty']);
       m.t = t;
-      m.out = this.outside.length > 0;
+      m.turn = turn;
       arm.trace.push(m);
-      if (arm.dir === 'low' && arm.trace.length > 45) arm.trace.shift();
+      if (arm.dir === 'low') while (t - arm.trace[0].t > 2.5) arm.trace.shift();
       if (!best || m.p > best.p) best = m;
     }
     const ready = !!best;
@@ -329,23 +334,18 @@ export class Coach {
     if (this.ex.palm === 'side' || (this.turn > SIDE_ON && this.ex.pose !== 'press')) return false;
     const want = this.ex.palm === 'up' ? 1 : -1, from = this.turn > SIDE_ON ? [this.near] : ['L', 'R'];
     const v = from.flatMap((s) => this.arms[s].hand).filter((x) => t - x.t < 2.5 && x.match && Math.abs(x.palm) > 0.4);
-    return v.length >= 4 && v.filter((x) => x.palm * want < 0).length >= v.length * 0.75;
+    return v.length >= (this.turn > SIDE_ON ? 2 : 4) && v.filter((x) => x.palm * want < 0).length >= v.length * 0.75;
   }
-  // Hands too wide on a dumbbell press, judged over the whole rep. It also works when a hand leaves the picture.
-  // The hands still come together near the top, so on the way up (done = false) only a very wide rep is called.
-  wide(arm, done = false) {
-    if (!this.ex.wide || (this.turn > SIDE_ON && arm !== this.arms[this.near])) return false;
-    // The first moments after lying down are left out.
-    const rest = arm.trace.filter((m) => m.p < 0.1 && m.t > arm.readySince + 0.6);
-    const low = rest.map((m) => m.gap), high = arm.trace.filter((m) => m.p > 0.8).map((m) => m.gap);
-    if (low.length < 3) return false;
-    // A hand that is outside the picture at the bottom is itself a sign of a wide press, so less is needed.
-    const out = rest.filter((m) => m.out).length > low.length / 2;
-    if (this.turn < 40) return high.length > 0 && median(low) + high.sort((a, b) => a - b)[Math.floor(high.length * 0.2)] > WIDE_FRONT + (done ? 0 : 0.5) - (out ? 0.4 : 0);
-    const m = rest.map((x) => x.upperToTorso);
-    // Wide presses read a gap of 1.2 to 1.6 from the side. More than that means the view is not really from the side:
-    // a correct press by another lifter, filmed half-side, read 1.8 to 1.9.
-    return this.turn > SIDE_ON && median(low) > WIDE_SIDE && median(low) < 1.7 && median(m) > 56 && median(m) < 110;
+  // Hands too wide on a dumbbell press, judged over the whole rep.
+  wide(arm) {
+    this.width = null;
+    if (this.ex.wide === undefined) return false;
+    const low = arm.trace.filter((m) => m.low < 0.1 && m.t > arm.readySince + 0.5), high = arm.trace.filter((m) => m.low > 0.8);
+    if (low.length < 2 || !high.length) return false;
+    const top = high.map((m) => m.gap).sort((a, b) => a - b)[Math.floor(high.length * 0.2)];
+    const [front, side] = WIDE[this.model], k = Math.max(0, Math.min(1, (median(high.map((m) => m.turn)) - 30) / 35));
+    this.width = { sum: median(low.map((m) => m.gap)) + top, limit: front + (side - front) * k + this.ex.wide };
+    return this.width.sum > this.width.limit;
   }
   palmsDown(t) {
     return ['L', 'R'].every((s) => {
@@ -440,6 +440,9 @@ export class Coach {
         if (t - arm.upStart < (arm.guess ? 0.2 : JERK) || (arm.guess && arm.max - arm.min < 0.5)) arm.counted = true;
         // On two-arm lifts the other arm has to come along.
         else if (this.both && other.p < 0.6) arm.waiting = true;
+        // The hands still come together at the top of a press. As soon as the width is clearly fine the rep can count.
+        // While it is not clear, wait for the turn, so a wide rep is never counted out loud and a slow one never refused early.
+        else if (this.ex.wide !== undefined && (this.wide(arm) || !this.width || this.width.sum > this.width.limit - 0.25)) { arm.waiting = false; arm.top = true; }
         // Wait for the hand to be read. The turn below judges it at the latest.
         else if (!this.unsure(arm, t)) this.judge(arm, side, t, events);
         else { arm.waiting = false; arm.top = true; }
@@ -467,7 +470,7 @@ export class Coach {
           if (this.lessons) (this.peaks ??= []).push(peak);
           else if (this.learned?.peak && !this.moved() && peak < this.learned.peak - 0.07) this.fault(side, 'top', t, events, arm);
         }
-        if (arm.rep && !arm.rep.faults.includes('tooWide') && this.wide(arm, true)) this.fault(side, 'tooWide', t, events, arm);
+        if (arm.rep && !arm.rep.faults.includes('tooWide') && this.wide(arm)) this.fault(side, 'tooWide', t, events, arm);
         const gaps = arm.trace.filter((m) => m.p > 0.9 && m.handGap).map((m) => m.handGap).sort((a, b) => a - b);
         if (this.ex.top && gaps.length >= 5 && gaps[Math.floor(gaps.length * 0.2)] > this.ex.top && arm.rep) this.fault(side, 'tooWide', t, events, arm);
         Object.assign(arm, { dir: 'low', min: p, lowAt: t });
@@ -573,8 +576,9 @@ export class Coach {
     // A mistake that is happening right now also counts, even if it only just started.
     for (const [id, from] of Object.entries(arm.since)) if (id !== 'uneven' && t - from >= 0.07 && !arm.faults.has(id)) this.fault(side, id, t, events, arm);
     if (!arm.faults.has('grip') && this.wrongGrip(arm, t, this.sameRep(arm, side) ? 3 : 2)) this.fault(side, 'grip', t, events, arm);
-    if (!arm.faults.has('tooWide') && this.wide(arm)) this.fault(side, 'tooWide', t, events, arm);
-    if (!arm.faults.has('tooWide') && arm.max < FULL && this.wide(arm, true)) this.fault(side, 'tooWide', t, events, arm);
+    // Both arms know the gap between the hands. The one that was seen longer may know it better.
+    const pal = this.arms[side === 'L' ? 'R' : 'L'];
+    if (!arm.faults.has('tooWide') && (this.wide(arm) || (pal.dir === 'up' && t - pal.seen < 0.5 && this.wide(pal)))) this.fault(side, 'tooWide', t, events, arm);
     // Hands that go out wide stop lower, so that is not a half rep as well.
     if (arm.faults.has('tooWide')) arm.faults.delete('top');
     // Two hands that move together are judged together.
@@ -583,7 +587,8 @@ export class Coach {
     const own = this.compare(arm, side, t);
     if (own) this.fault(side, own.id, t, events, arm, own);
     if (arm.guess && !this.arms[side === 'L' ? 'R' : 'L'].guess && this.ex.bilateral) for (const id of ['top', 'bottom']) arm.faults.delete(id);
-    const faults = [...arm.faults];
+    // Hands that are too wide are named first: it is the mistake that is seen most surely.
+    const faults = [...arm.faults].sort((a, b) => (b === 'tooWide') - (a === 'tooWide'));
     arm.faults.clear();
     const before = this.set.log.at(-1);
     // An arm that was already on its way up when the other arm finished belongs to the same rep.

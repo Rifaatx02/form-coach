@@ -3,7 +3,7 @@ import { EXERCISES, GROUPS } from './exercises.js';
 import { HALFWAY, PRAISE, reason, talk } from './coach.js';
 import { pose } from './demo.js';
 import { rig, drawBody, pace } from './body.js';
-import { drawXray } from './xray.js';
+import { drawSkeleton } from './skeleton.js';
 
 const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models';
@@ -158,10 +158,11 @@ function checkSpeed(r, ms) {
     size = 'full';
     localStorage.setItem('form-coach-model-2', size);
     r.model = m;
+    r.coach.model = size;
   }).catch(console.warn);
 }
 
-// The frame that is being checked. The X-ray is drawn on this same frame, so the bones and the picture fit exactly.
+// The frame that is being checked. The skeleton is drawn on this same frame, so lines and picture fit exactly.
 const snap = $('frame');
 // Cuts out one hand from the camera picture and reads its direction. Left and right take turns.
 // From the side only the nearer hand can be read, so it gets all the attention.
@@ -192,7 +193,9 @@ function lookAtHand(r, flat, world, vis, now) {
   if (away > torso * 0.4 || away > Math.hypot(found.x - other.x, found.y - other.y)) return;
   (r.hands ??= {})[r.side] = { t: now, from: [a.x, a.y], pts: res.landmarks[0].map((q) => [x + q.x * box, y + q.y * box]) };
   const match = res.handedness[0][0].categoryName === (r.side === 'L' ? 'Left' : 'Right');
-  r.coach.hand(r.side, { match, ...readHand(res.worldLandmarks[0], world, r.side, { elbow: px(el), wrist: a, heel: at(0), middle: at(9), torso }) }, now / 1000);
+  const reading = { match, ...readHand(res.worldLandmarks[0], world, r.side, { elbow: px(el), wrist: a, heel: at(0), middle: at(9), torso }) };
+  r.lastHand = [r.side, reading];
+  r.coach.hand(r.side, reading, now / 1000);
 }
 
 /* ---------- Workout ---------- */
@@ -249,6 +252,7 @@ async function start(key, teach = false) {
     loadHand().then((h) => { r.hand = h; }).catch((e) => { console.warn('No hand tracking', e); r.handFailed = true; });
     if (run !== r) return;
     r.model = model;
+    r.coach.model = size;
     r.missing = performance.now();
     $('msg').textContent = '';
   } catch (e) {
@@ -277,7 +281,8 @@ function tick(now) {
   r.n = (r.n || 0) + 1;
   // On the home screen some bodies show their back. Here they face the same way as the person.
   const face = r.ex.yaw > 120 ? 20 - r.ex.yaw : 0;
-  if (r.n % 3 === 0) demo($('demo'), r.key, now, face, { fade: 0 });
+  $('demo').hidden = !!r.person;
+  if (!r.person && r.n % 3 === 0) demo($('demo'), r.key, now, face, { fade: 0 });
   if (!r.model || video.readyState < 2 || video.currentTime === r.lastFrame) return;
   r.lastFrame = video.currentTime;
   let res;
@@ -308,22 +313,31 @@ function tick(now) {
     const off = Math.max(-flat[i].x, flat[i].x - 1, -flat[i].y, flat[i].y - 1);
     return off > 0.1 ? -1 : off > 0.02 ? Math.min(0.3, p.visibility ?? 1) : p.visibility ?? 1;
   });
-  // Fast phones read the hands in every exercise, so the X-ray shows real fingers.
+  // Fast phones read the hands in every exercise, so the skeleton shows real fingers.
   if (r.ex.palm || r.ex.wrist || r.coach.hidden.length || r.speed < 45) lookAtHand(r, flat, r.coach.smooth ?? world, vis, now);
   const out = r.coach.update(world, vis, now / 1000);
-  xray(r, ctx, flat, vis, out, now);
+  skeleton(r, ctx, flat, vis, out, now);
+  record(r, flat, world, now);
 
   if (out.state === 'frame') hint(r, now, 'Step back. I need to see your arms and hips');
   else { r.missing = now; r.hints = 0; }
   show(r, out, now);
 }
 
-function xray(r, ctx, flat, vis, out, now) {
+// Keeps the tracked points of the last minutes. If a rep was judged wrongly, the person can share them. No picture is kept.
+function record(r, flat, world, now) {
+  const n = (v) => Math.round(v * 1000) / 1000, pack = (a) => a.map((q) => [n(q.x), n(q.y), n(q.z), n(q.visibility ?? 1)]);
+  (r.tape ??= []).push({ t: n(now / 1000), w: pack(world), f: pack(flat), ...(r.lastHand && { hand: r.lastHand }), model: r.coach.model });
+  r.lastHand = null;
+  if (r.tape.length > 3600) r.tape.shift();
+}
+
+function skeleton(r, ctx, flat, vis, out, now) {
   const { width: W, height: H } = snap, d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const raw = flat.map((q) => [q.x * W, q.y * H]), mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   const size = Math.max(d(mid(raw[11], raw[12]), mid(raw[23], raw[24])), d(raw[11], raw[12]) * 1.25);
   r.size = r.points ? r.size + (size - r.size) * 0.08 : size;
-  // Small jitter is smoothed away. Real movement is followed at once, so the bones stay on the body.
+  // Small jitter is smoothed away. Real movement is followed at once, so the lines stay on the body.
   r.points = r.points ? raw.map((q, i) => { const o = r.points[i], k = Math.min(1, 0.35 + (d(q, o) / r.size) * 14); return [o[0] + (q[0] - o[0]) * k, o[1] + (q[1] - o[1]) * k]; }) : raw;
   // A hand is read a few times a second. In between it moves along with the wrist.
   const hands = {};
@@ -331,7 +345,8 @@ function xray(r, ctx, flat, vis, out, now) {
     const h = r.hands?.[side];
     if (h && now - h.t < 320) hands[side] = h.pts.map((q) => [q[0] + raw[wr][0] - h.from[0], q[1] + raw[wr][1] - h.from[1]]);
   }
-  drawXray(ctx, r.points, vis, { S: r.size, hands, red: out.red, live: out.state === 'live', turn: r.coach.turn ?? 0, muscles: out.state === 'live' ? r.ex.muscles : [], effort: out.p || 0 });
+  drawSkeleton(ctx, r.points, vis, { S: r.size, hands, red: out.red, live: out.state === 'live',
+    width: r.ex.wide === undefined || out.state !== 'live' ? null : out.cue?.id === 'tooWide' ? 'bad' : 'good' });
 }
 
 function hint(r, now, text) {
@@ -463,7 +478,7 @@ function help(r, out, now) {
     r.angleFrom = side || moved || leans ? r.angleFrom ?? now : null;
     if (r.angleFrom && now - r.angleFrom > 2500 && free && now > (r.angleAt ?? 0)) {
       r.angleAt = now + 45000;
-      voice.speak(side && r.ex.wide ? "I'm seeing you from the side. I can check your nearer hand and your width, but not everything. For a full check, move the phone more in front of you."
+      voice.speak(side && r.ex.wide !== undefined ? "I'm seeing you from the side. I can check your nearer hand and your width, but not everything. For a full check, move the phone more in front of you."
         : side ? "I'm seeing you from the side, so I can't check your grip or your width. Move the phone more in front of you, so I can see both hands."
         : moved ? 'The phone is not where it was when you showed me your form. Move it back, or teach me again from here.'
           : 'Your body angle is different from when you taught me. If you moved the phone or the bench, teach me again. If not, set your position like last time.', 'cue');
@@ -508,6 +523,7 @@ function showResult(r) {
   const wrong = mistakes(sets);
   r.redParts = [...new Set(wrong.flatMap((m) => CUES[m.id].parts))].flatMap((p) => (p === 'torso' ? [p] : [`L.${p}`, `R.${p}`]));
   result = r;
+  $('report').textContent = 'A rep was judged wrongly? Save the data';
   screen('result');
 
   $('resName').textContent = r.ex.name;
@@ -643,6 +659,17 @@ home();
 
 $('start').onclick = () => { history.pushState({}, ''); start(chosen); };
 $('teach').onclick = () => { history.pushState({}, ''); start(chosen, true); };
+// Shares the tracked points of this workout as a file, to find out why a rep was judged wrongly.
+$('report').onclick = async () => {
+  const r = result;
+  if (!r?.tape) return;
+  const log = r.coach.sets.flatMap((s) => s.log.map(({ t, counted, faults }) => ({ t, counted, faults })));
+  const file = new File([JSON.stringify({ app: 12, key: r.key, w: snap.width, h: snap.height, agent: navigator.userAgent, speed: Math.round(r.speed), log, learned: r.coach.learned, frames: r.tape })], `form-coach-${r.key}-${Date.now()}.json`, { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  $('report').textContent = 'Saved in your Downloads';
+};
 $('again').onclick = () => { result = null; start(chosen); };
 $('done').onclick = () => history.back();
 $('end').onclick = () => {

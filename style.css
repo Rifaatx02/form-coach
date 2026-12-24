@@ -40,9 +40,10 @@ h1 { font: 900 clamp(2.4rem, 12vw, 3.6rem)/.88 var(--big); text-wrap: balance; }
 #exPlace { color: var(--dim); font-size: .9rem; margin-top: .6rem; min-height: 2.6em; }
 
 /* Workout */
-#workout { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; }
-#top { --glow: transparent; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 .5rem; min-height: 128px;
-  padding: calc(1.5rem + env(safe-area-inset-top)) 1rem .5rem; background: linear-gradient(var(--glow), var(--bg)); }
+#workout { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; background: #000; }
+#top { --glow: #14110fcc; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 .5rem; min-height: 128px;
+  z-index: 1; grid-area: 1 / 1; text-shadow: 0 1px 6px #000;
+  padding: calc(1.5rem + env(safe-area-inset-top)) 1rem 1.2rem; background: linear-gradient(var(--glow), transparent); }
 #top.good { --glow: #14472b; }
 #top.bad { --glow: #6b1a12; }
 #ticks { position: absolute; left: .75rem; right: .75rem; top: calc(.6rem + env(safe-area-inset-top)); display: flex; gap: 3px; height: 7px; }
@@ -59,17 +60,17 @@ h1 { font: 900 clamp(2.4rem, 12vw, 3.6rem)/.88 var(--big); text-wrap: balance; }
 #info strong { display: block; font: 700 1.35rem/1.1 var(--big); color: var(--text); }
 #info span { display: block; }
 #demo { grid-area: 1 / 2; justify-self: end; width: 78px; height: 92px; }
-#bottom { position: relative; overflow: hidden; min-width: 0; min-height: 0; background: #03080d; }
+/* One screen: the camera fills it, numbers and buttons lie on top. */
+#bottom { position: relative; grid-area: 1 / 1 / -1 / -1; overflow: hidden; min-width: 0; min-height: 0; }
 #video, #frame, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-/* The X-ray look: cold, dark picture, so the bones stand out. */
-#video, #frame { filter: grayscale(1) brightness(.5) contrast(1.25) sepia(1) hue-rotate(165deg) saturate(1.7); }
+#video, #frame { filter: brightness(.8); }
 .mirror { transform: scaleX(-1); }
 #msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 1.5rem; font-size: 1.1rem; }
 #msg:empty { display: none; }
-#cue { position: absolute; inset: auto 0 0; padding: .65rem 1rem .75rem; text-align: center; font: 700 1.65rem/1.05 var(--big); text-wrap: balance; background: rgb(20 17 15 / .8); }
+#cue { position: absolute; inset: auto 0 calc(4.6rem + env(safe-area-inset-bottom)); padding: .65rem 1rem .75rem; text-align: center; font: 700 1.65rem/1.05 var(--big); text-wrap: balance; background: rgb(20 17 15 / .8); }
 #cue:empty { display: none; }
 #cue.bad { background: var(--bad); color: #200402; }
-nav { display: flex; gap: .5rem; padding: .6rem .6rem calc(.6rem + env(safe-area-inset-bottom)); }
+nav { grid-area: 3 / 1; z-index: 1; display: flex; gap: .5rem; padding: .6rem .6rem calc(.6rem + env(safe-area-inset-bottom)); }
 nav button { flex: 1; min-height: 50px; border-radius: 10px; }
 nav button:not(.main) { background: var(--raise); }
 
@@ -93,6 +94,7 @@ h3 { font: 700 1.6rem/1 var(--big); margin: 1.7rem 0 .8rem; }
 #resSets i.no { background: var(--bad); }
 #resSets i.warn { background: var(--amber); }
 #resSets em { font-style: normal; text-align: right; color: var(--dim); }
+#report { width: 100%; min-height: 48px; margin-top: 1rem; border-radius: 12px; background: var(--raise); }
 #resNote { color: var(--dim); margin-top: .6rem; }
 #resNote:empty { display: none; }
 #fixes li { display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; padding: .8rem 0; border-top: 1px solid var(--line); }
@@ -110,11 +112,12 @@ h3 { font: 700 1.6rem/1 var(--big); margin: 1.7rem 0 .8rem; }
   h1 { font-size: 2.3rem; }
   /* Phone on its side: the camera picture gets the middle, numbers left, buttons right. */
   #workout { grid-template: minmax(0, 1fr) / 10rem minmax(0, 1fr) 7.5rem; }
-  #top { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; padding: 1.6rem .5rem .5rem calc(.8rem + env(safe-area-inset-left)); }
+  #top { background: linear-gradient(90deg, var(--glow), transparent); grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; padding: 1.6rem .5rem .5rem calc(.8rem + env(safe-area-inset-left)); }
   #info { grid-area: 2 / 1; text-align: left; }
   #demo { grid-area: 3 / 1; justify-self: start; align-self: end; }
   #count { font-size: 4.8rem; }
-  #workout nav { flex-direction: column; justify-content: flex-end; padding-right: calc(.6rem + env(safe-area-inset-right)); }
+  #cue { inset: auto 7.5rem 0 10rem; }
+  #workout nav { grid-area: 1 / 3; flex-direction: column; justify-content: flex-end; padding-right: calc(.6rem + env(safe-area-inset-right)); }
   #workout nav button { flex: none; min-height: 56px; }
   #workout nav .main { min-height: 84px; }
 }

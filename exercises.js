@@ -10,7 +10,7 @@
 // ready: is the arm in position for this exercise.   live: mistakes that can be seen at any moment.
 // palm: 'up', 'forward', 'down' or 'side' (hammer), judged once p is above palmFrom. Needs a view from the front.
 // handGap, elbowGap: distance between hands and elbows, in shoulder widths. wide = handGap - elbowGap.
-// wide: check the hand gap over the whole press (dumbbells).
+// wide: extra room for the hand gap over the whole press. Incline is measured on the person this app was built for, so 0.
 // wrist: largest allowed bend of the wrist. vis: how hidden an arm may be. soft: mistakes that are explained
 // but do not cancel the rep, because one camera cannot measure them exactly.
 // bench: wanted lean of the body. pose / opts: the demo movement in demo.js.
@@ -26,7 +26,7 @@ const FEET = 'Put the phone past your feet, higher than the bench, pointing at y
 
 const press = (bench, flare = 88, top = 1.95) => ({
   top, teachIf: ({ low }) => (low && low.upperToTorso > (bench === 45 ? 76 : bench > 100 ? 86 : 80) ? 'flare' : null),
-  bilateral: true, place: BENCH, bench, fast: 0.18, wide: true,
+  bilateral: true, place: BENCH, bench, fast: 0.18, wide: bench === 45 ? 0 : 0.6,
   ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > -0.16,
   // From low down a raised hand looks lower than it is. A clearly raised hand on a straight arm is also the top.
   progress: (m) => Math.max(ramp(m.wristAboveShoulder, 0.2, 0.43), m.wristAboveShoulder > 0.25 ? Math.min(0.95, ramp(m.elbow, 93, 137)) : 0),
@@ -84,11 +84,11 @@ export const EXERCISES = {
   /* Chest */
   chest: { group: 'Chest', name: 'Flat chest press', works: 'Middle chest and triceps', muscles: ['chest', 'triceps'], ...press(90),
     setup: 'Set the bench flat. Lie down with your feet on the floor. Pull your shoulder blades together, and hold the dumbbells above your chest.' },
-  incline: { group: 'Chest', name: 'Incline chest press', works: 'Upper chest and front shoulders', muscles: ['chest', 'delts'], ...press(45, 84),
+  incline: { group: 'Chest', name: 'Incline chest press', works: 'Upper chest and front shoulders', muscles: ['chest', 'delts'], ...press(45, 84), opts: { flare: 48 },
     setup: 'Set the bench to about 30 degrees. Up to 45 is fine. Back flat on the pad, feet on the floor, dumbbells above your upper chest.' },
   decline: { group: 'Chest', name: 'Decline chest press', works: 'Lower chest and triceps', muscles: ['chest', 'triceps'], ...press(110),
     setup: 'Set the bench so your head is lower than your hips. Hook your feet in tight, and hold the dumbbells above your lower chest. Ask someone to hand you the dumbbells and take them back.' },
-  benchbar: { group: 'Chest', name: 'Barbell bench press', works: 'Chest and triceps', muscles: ['chest', 'triceps'], ...press(90, 88, 2.5), wide: false, gear: 'barbell',
+  benchbar: { group: 'Chest', name: 'Barbell bench press', works: 'Chest and triceps', muscles: ['chest', 'triceps'], ...press(90, 88, 2.5), wide: undefined, gear: 'barbell',
     setup: 'Lie flat with your eyes under the bar. Hands a little wider than your shoulders, shoulder blades together, feet on the floor. Use safety arms or a spotter.' },
   fly: { group: 'Chest', name: 'Flat dumbbell fly', works: 'Chest', muscles: ['chest'], ...fly(90),
     setup: 'Set the bench flat. Pull your shoulder blades together. Hold the dumbbells above your chest, palms facing each other, with a small bend in your elbows.' },
@@ -189,7 +189,7 @@ export const EXERCISES = {
     live: (m) => [m.upperToUp > 50 && 'elbowUp'],
     pose: 'skull', yaw: 38, grip: 'front',
     setup: 'Lie flat. Hold the dumbbells above your shoulders, palms facing each other. Only your forearms will move.' },
-  closegrip: { group: 'Triceps', name: 'Dumbbell close-grip press', works: 'Triceps and chest', muscles: ['triceps', 'chest'], ...press(90, 62), palm: 'side', opts: { flare: 22 },
+  closegrip: { group: 'Triceps', name: 'Dumbbell close-grip press', works: 'Triceps and chest', muscles: ['triceps', 'chest'], ...press(90, 62), wide: undefined, palm: 'side', opts: { flare: 22 },
     setup: 'Lie flat. Press the dumbbells lightly against each other above your chest, palms facing each other, elbows near your ribs.' },
   kickback: { group: 'Triceps', name: 'Triceps kickback', works: 'Triceps', muscles: ['triceps'], place: SIDE, fast: 0.2,
     ready: (m) => m.lean > 20 && m.upperToTorso < 78,
