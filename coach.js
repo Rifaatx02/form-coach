@@ -21,7 +21,26 @@ const LEAN = {
   feet: ['drifting towards your stomach', 'up towards your chest', 'up'],
 };
 
+// Palm direction. c.palm is what the coach sees: 'up', 'side' or 'down'.
+const palmsUp = (c) => ({
+  short: c.palm === 'down' ? 'Wrong grip. Turn your palms up' : 'That is a hammer curl. Turn your palms up',
+  full: `${c.palm === 'down' ? 'Your palms are facing down.' : "You're holding it like a hammer curl."} Turn ${hand(c)} until your palm faces up to the ceiling, and keep it there the whole way up.`,
+  why: 'Your biceps also turns your palm up. If the palm stays sideways or down, your forearm takes over.',
+  tip: 'Lift your little finger towards the ceiling at the top. That turns your palm up.',
+});
 const COMMON = {
+  wrist: (c) => ({
+    short: `Straighten ${c.both ? 'your wrists' : `your ${c.side} wrist`}`,
+    full: `${c.both ? 'Your wrists are' : `Your ${c.side} wrist is`} bent. Make a straight line from your elbow to your knuckles, and squeeze the handle hard.`,
+    why: 'A bent wrist carries the weight in the joint instead of the muscle, and it can hurt over time.',
+    tip: 'If your wrist keeps bending, the weight is too heavy for your grip. Go lighter.',
+  }),
+  empty: () => ({
+    short: 'Close your hand around the weight',
+    full: "Your hand looks open. Hold the weight with your whole hand, thumb wrapped around it, then start again.",
+    why: 'A full, firm grip keeps the weight safe and your wrist strong.',
+    tip: 'If you are holding a weight, turn a little so I can see your hand.',
+  }),
   swing: () => ({
     short: 'Stop the swing. Only your arms move',
     full: "You're using your body to throw the weight up. Tighten your stomach, squeeze your glutes, and let only your arms move.",
@@ -60,6 +79,7 @@ const stack = (press) => (c) => {
 
 const TALK = {
   curl: {
+    grip: palmsUp,
     elbowDrift: (c) => ({
       short: `Pin ${elbow(c)} to your side`,
       full: `${cap(elbow(c))} ${is(c)} moving away from your body. Pin ${it(c)} to your ribs and bend only at the elbow.`,
@@ -524,6 +544,14 @@ const TALK = {
 };
 
 // Exercises that share most of their coaching. Their own words win.
+TALK.hammer = {
+  grip: (c) => ({
+    short: 'Thumbs up. Palms face each other',
+    full: `Your palms are turning, so this is not a hammer curl any more. Turn ${hand(c)} so your thumb points up, like you're holding a hammer.`,
+    why: 'The hammer grip trains the outside of your arm and your forearm. Turning the palm changes the exercise.',
+    tip: 'Keep your thumb pointing at your shoulder at the top.',
+  }),
+};
 const SAME = {
   incline: 'chest', decline: 'chest', benchbar: 'chest', closegrip: 'chest', inclinefly: 'fly', arnold: 'shoulder',
   hammer: 'curl', inclinecurl: 'curl', concentration: 'curl', preacher: 'curl', barcurl: 'curl',

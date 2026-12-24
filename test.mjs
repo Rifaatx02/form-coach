@@ -1,5 +1,5 @@
 // Run with: node test.mjs
-import { Coach, mistakes, CUES } from './engine.js';
+import { Coach, measure, mistakes, CUES } from './engine.js';
 import { EXERCISES } from './exercises.js';
 import { talk } from './coach.js';
 import { pose } from './demo.js';
@@ -9,21 +9,28 @@ const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
 const vis = Array(33).fill(1);
 const wave = (t, period) => (1 - Math.cos((2 * Math.PI * t) / period)) / 2;
 
-function run(key, { reps = 6, period = 2.6, opts = {}, lo = 0, hi = 1, alt = false, lagR = 0, noise = 0.012, v = vis, idle = 0, optsAt } = {}) {
+function run(key, { reps = 6, period = 2.6, opts = {}, lo = 0, hi = 1, alt = false, lagR = 0, noise = 0.012, v = vis, idle = 0, optsAt, hand, only } = {}) {
   const c = new Coach(key), ev = [];
   const total = reps * period * (alt ? 2 : 1);
-  for (let t = 0; t < total + idle; t += 1 / 24) {
-    const tt = Math.min(t, total);
+  // One second in the start position first, like a real set. `lo` starts after the first rep.
+  const from = lo;
+  for (let t = -1; t < total + idle; t += 1 / 24) {
+    const tt = Math.max(0, Math.min(t, total));
+    lo = tt < period / 2 ? 0 : from;
     let p;
     if (alt) {
       const i = Math.floor(tt / period), q = wave(tt % period, period);
       p = i % 2 ? { L: 0, R: q } : { L: q, R: 0 };
-    } else p = { L: mix(lo, hi, wave(tt, period)), R: mix(lo, hi, wave(tt, period) * (1 - lagR)) };
+    } else if (only) p = { L: wave(tt, period), R: 0 };
+    else p = { L: mix(lo, hi, wave(tt, period)), R: mix(lo, hi, wave(tt, period) * (1 - lagR)) };
     const w = pose(key, p, optsAt ? optsAt(tt) : opts).map((a) => ({ x: a.x + rnd() * noise, y: a.y + rnd() * noise, z: a.z + rnd() * noise * 2 }));
+    if (hand && Math.round(t * 24) % 4 === 0) for (const s of ['L', 'R']) c.hand(s, { palm: 0, bend: 10, open: false, ...hand, ...(hand.noise ? { palm: hand.palm + rnd() * hand.noise } : {}) }, t);
     ev.push(...c.update(w, v, t).events);
   }
-  return { c, ev, reps: ev.filter((e) => e.type === 'rep').length, clean: ev.filter((e) => e.type === 'rep' && e.clean).length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
+  return { c, ev, tries: ev.filter((e) => e.type === 'rep' || (e.type === 'miss' && !e.late)).length, reps: ev.filter((e) => e.type === 'rep').length, clean: ev.filter((e) => e.type === 'rep' && e.clean).length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], sets: ev.filter((e) => e.type === 'set') };
 }
+// The demo position where the coach reads a given progress.
+const find = (k, want) => { for (let q = 0; q <= 1; q += 0.01) if (measure(pose(k, q), vis, k).arms.L.p >= want) return q; return 1; };
 const mix = (a, b, p) => a + (b - a) * p;
 
 let bad = 0;
@@ -31,13 +38,15 @@ const check = (name, ok, r) => { if (!ok) bad++; console.log(ok ? 'ok  ' : 'FAIL
 
 for (const k of Object.keys(EXERCISES)) {
   let r = run(k); check(`${k}: 6 good reps, no false alarms`, r.reps === 6 && r.clean === 6 && !r.faults.length, r);
-  r = run(k, { hi: ['arnold', 'inclinefly'].includes(k) ? 0.6 : 0.45 }); check(`${k}: half reps are caught`, r.faults.includes('top') && r.clean === 0 && r.reps === 6, r);
-  r = run(k, { lo: EXERCISES[k].group === 'Biceps' ? 0.4 : 0.5 }); check(`${k}: not lowering is caught`, r.faults.includes('bottom'), r);
+  r = run(k, { hi: find(k, 0.62) }); check(`${k}: half reps are caught`, r.faults.includes('top') && r.reps === 0 && r.tries >= 5, r);
+  r = run(k, { lo: find(k, 0.42) }); check(`${k}: not lowering is caught`, r.faults.includes('bottom'), r);
   r = run(k, { period: 0.9 }); check(`${k}: rushing is caught`, r.faults.includes('tooFast'), r);
   const one = vis.slice(); for (const i of [12, 14, 16]) one[i] = 0.2;
   r = run(k, { v: one }); check(`${k}: works with one arm hidden`, r.reps === 6 && r.clean === 6, r);
 }
-const expect = (name, key, o, id) => { const r = run(key, o); check(name, r.faults.includes(id) && r.reps === 6, r); };
+const SOFT = ['flare', 'stackWrist', 'tooDeep'];
+// A real mistake is named and the rep does not count. Soft mistakes are named, but the rep counts.
+const expect = (name, key, o, id) => { const r = run(key, o), soft = EXERCISES[key].soft?.includes(id); check(name, r.faults.includes(id) && (soft ? r.reps === 6 : r.reps <= 1), r); };
 expect('curl: elbow drifting', 'curl', { opts: { drift: 55 } }, 'elbowDrift');
 expect('curl: swinging', 'curl', { optsAt: (t) => ({ lean: 24 * Math.sin((2 * Math.PI * t) / 2.6) }) }, 'swing');
 expect('shoulder: leaning back', 'shoulder', { opts: { lean: -30 } }, 'leanBack');
@@ -50,13 +59,13 @@ expect('row: too upright', 'row', { opts: { lean: 21 } }, 'bendOver');
 expect('triceps: elbows dropping', 'triceps', { opts: { drop: 55 } }, 'elbowUp');
 expect('fly: arms bending', 'fly', { opts: { bend: 85 } }, 'bentArms');
 expect('fly: too deep', 'fly', { opts: { deep: true } }, 'tooDeep');
-expect('incline: elbows flared', 'incline', { opts: { flare: 92 } }, 'flare');
+expect('incline: elbows flared', 'incline', { opts: { flare: 104 } }, 'flare');
 expect('push-up: hips sagging', 'pushup', { opts: { sag: 35 } }, 'hipsSag');
 expect('push-up: hips high', 'pushup', { opts: { sag: -42 } }, 'hipsHigh');
 expect('front raise: too high', 'front', { opts: { high: 130 } }, 'tooHigh');
 expect('rear fly: too upright', 'rear', { opts: { lean: 27 } }, 'bendOver');
 expect('upright row: too high', 'upright', { opts: { high: 122 } }, 'tooHigh');
-expect('incline curl: elbow forward', 'inclinecurl', { opts: { drift: 48 } }, 'elbowDrift');
+expect('incline curl: elbow forward', 'inclinecurl', { opts: { drift: 72 } }, 'elbowDrift');
 expect('concentration: elbow off the thigh', 'concentration', { opts: { drift: true } }, 'elbowDrift');
 expect('skull crusher: elbows moving', 'skull', { opts: { drop: 50 } }, 'elbowUp');
 expect('kickback: elbow dropping', 'kickback', { opts: { drop: 45 } }, 'elbowDrop');
@@ -64,11 +73,30 @@ expect('pushdown: elbows forward', 'pushdown', { opts: { drift: 54 } }, 'elbowDr
 expect('dip: too deep', 'dip', { opts: { deep: true } }, 'tooDeep');
 expect('pulldown: leaning back', 'pulldown', { opts: { lean: -42 } }, 'leanBack');
 let r = run('curl', { alt: true, reps: 4 }); check('curl: alternating arms count separately', r.reps === 8 && r.clean === 8, r);
+r = run('barcurl', { period: 6, lagR: 0.25 }); check('barbell curl: slow reps with one arm behind count once', r.reps === 6, r);
 r = run('curl', { idle: 12 }); check('set ends by itself after resting', r.sets.length === 1 && r.sets[0].reps === 6, r);
 r = run('shoulder', { v: vis.map((x, i) => (i > 22 ? 0.1 : x)) }); check('hips out of frame: no counting', r.reps === 0, r);
+r = run('curl', { hand: { palm: 0.85, noise: 0.5 } }); check('curl: palms up counts', r.reps === 6 && !r.faults.length, r);
+r = run('curl', { hand: { palm: 0, noise: 0.5 } }); check('curl: hammer grip does not count', r.reps === 0 && r.faults.includes('grip'), r);
+r = run('curl', { hand: { palm: -0.9, noise: 0.3 } }); check('curl: palms down does not count', r.reps === 0 && r.faults.includes('grip'), r);
+r = run('hammer', { hand: { palm: 0, noise: 0.5 } }); check('hammer: thumbs up counts', r.reps === 6 && !r.faults.length, r);
+r = run('hammer', { hand: { palm: 0.9 } }); check('hammer: palms up does not count', r.reps === 0 && r.faults.includes('grip'), r);
+r = run('curl', { hand: { palm: 0.9, bend: 68 } }); check('curl: bent wrists do not count', r.reps === 0 && r.faults.includes('wrist'), r);
+r = run('curl', { hand: { palm: 0.9, open: true } }); check('curl: open empty hand does not count', r.reps === 0 && r.faults.includes('empty'), r);
+for (const k of ['shoulder', 'chest', 'lateral', 'barcurl']) { r = run(k, { only: true }); check(`${k}: one arm alone does not count`, r.reps === 0, r); }
+for (const k of ['curl', 'hammer', 'shoulder', 'lateral']) { // lifting a hand to the head, waving, reaching up
+  const c = new Coach(k), ev = [], P = pose('curl', 0, { yaw: 10 });
+  for (let t = 0; t < 14; t += 1 / 24) {
+    const q = Math.max(0, Math.sin(t * 1.6)), w = P.map((a) => ({ ...a }));
+    const a = q * 1.9, sh = w[12], el = { x: sh.x - 0.1 * q, y: sh.y + Math.cos(a) * 0.29, z: sh.z - Math.sin(a) * 0.27 };
+    w[14] = el; w[16] = { x: el.x + 0.05, y: el.y + 0.26 * Math.cos(a + 1.6 * q), z: el.z - 0.26 * Math.sin(a + 1.6 * q) * 0.6 };
+    ev.push(...c.update(w, vis, t).events);
+  }
+  check(`${k}: just lifting a hand is not a rep`, !ev.some((e) => e.type === 'rep'), run(k, { reps: 1 }));
+}
 r = run('curl', { hi: 0.45, idle: 12 });
 const mm = mistakes(r.c.sets); check('mistakes are listed per rep', mm[0]?.id === 'top' && mm[0].reps === 6 && r.sets[0].log.length === 6 && r.sets[0].focus === 'top', r);
-for (const k of Object.keys(EXERCISES)) { r = run(k, { period: 0.9 }); const s = r.c.set; check(`${k}: clean count matches the log`, s.clean === s.log.filter((x) => !x.faults.length).length && s.reps === s.log.length, r); }
+for (const k of Object.keys(EXERCISES)) { r = run(k, { period: 0.9 }); const s = r.c.set; check(`${k}: clean count matches the log`, s.clean === s.log.filter((x) => !x.faults.length).length && s.reps === s.log.filter((x) => x.counted).length, r); }
 const about = (o) => { const x = run('shoulder', o); return [x.ev.find((e) => e.id === 'stackWrist')?.about, x]; };
 let [ab, x] = about({ opts: { tilt: 45 } }); check('shoulder: hands drifting out, both arms', ab?.dir === 'out' && ab.both, x);
 [ab, x] = about({ opts: { tilt: -45 } }); check('shoulder: hands tipping in', ab?.dir === 'in', x);

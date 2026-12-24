@@ -1,11 +1,13 @@
-import { Coach, CUES, mistakes } from './engine.js';
+import { Coach, CUES, mistakes, readHand } from './engine.js';
 import { EXERCISES, GROUPS } from './exercises.js';
 import { PRAISE, talk } from './coach.js';
 import { pose } from './demo.js';
 import { rig, drawBody, pace } from './body.js';
 
 const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
-const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const MODELS = 'https://storage.googleapis.com/mediapipe-models';
+const poseModel = (size) => `${MODELS}/pose_landmarker/pose_landmarker_${size}/float16/1/pose_landmarker_${size}.task`;
+const HAND = `${MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`;
 const $ = (id) => document.getElementById(id);
 const COLORS = { good: '#45dc83', bad: '#ff4b38', idle: '#b3a598' };
 
@@ -112,7 +114,7 @@ const voice = {
     this.lastCue = now;
     this.last[id] = now + 5000 + text.length * 60;
     r.fixing = id;
-    this.speak(n ? `${n}. ${text}` : text, 'cue');
+    this.speak(n ? `${n} ${text}` : text, 'cue');
     return true;
   },
 };
@@ -120,18 +122,64 @@ const briefed = new Set();
 
 /* ---------- Pose model ---------- */
 
-let modelPromise = null;
-function loadModel() {
-  modelPromise ??= (async () => {
-    const { FilesetResolver, PoseLandmarker } = await import(`${LIB}/vision_bundle.mjs`);
-    const files = await FilesetResolver.forVisionTasks(`${LIB}/wasm`);
-    const make = (delegate) => PoseLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1,
-    });
-    try { return await make('GPU'); } catch (e) { console.warn('GPU not available, using CPU', e); return make('CPU'); }
-  })();
-  modelPromise.catch(() => { modelPromise = null; });
-  return modelPromise;
+// The most exact body model first. Phones that are too slow for it switch to the smaller one and remember that.
+let filesPromise = null, size = localStorage.getItem('form-coach-model') || 'heavy';
+const loaded = {};
+const files = () => (filesPromise ??= (async () => {
+  const lib = await import(`${LIB}/vision_bundle.mjs`);
+  return { lib, set: await lib.FilesetResolver.forVisionTasks(`${LIB}/wasm`) };
+})());
+async function gpuOrCpu(make) {
+  try { return await make('GPU'); } catch (e) { console.warn('GPU not available, using CPU', e); return make('CPU'); }
+}
+function load(name, build) {
+  loaded[name] ??= files().then(build);
+  loaded[name].catch(() => { delete loaded[name]; filesPromise = null; });
+  return loaded[name];
+}
+const loadBody = (which) => load(which, ({ lib, set }) => gpuOrCpu((delegate) => lib.PoseLandmarker.createFromOptions(set, {
+  baseOptions: { modelAssetPath: poseModel(which), delegate }, runningMode: 'VIDEO', numPoses: 1,
+  minPoseDetectionConfidence: 0.6, minTrackingConfidence: 0.6,
+})));
+const loadHand = () => load('hand', ({ lib, set }) => gpuOrCpu((delegate) => lib.HandLandmarker.createFromOptions(set, {
+  baseOptions: { modelAssetPath: HAND, delegate }, runningMode: 'IMAGE', numHands: 1,
+  minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35,
+})));
+
+function checkSpeed(r, ms) {
+  r.speed = r.speed ? r.speed * 0.95 + ms * 0.05 : ms;
+  r.frames = (r.frames || 0) + 1;
+  if (size !== 'heavy' || r.frames < 60 || r.speed < 60 || r.switching) return;
+  r.switching = true;
+  loadBody('full').then((m) => {
+    size = 'full';
+    localStorage.setItem('form-coach-model', size);
+    r.model = m;
+  }).catch(console.warn);
+}
+
+// Cuts out one hand from the full camera picture and reads its direction. Left and right take turns.
+const cut = document.createElement('canvas');
+cut.width = cut.height = 256;
+function lookAtHand(r, flat, world, vis, now) {
+  if (!r.hand || now - (r.handAt ?? 0) < 60) return;
+  r.handAt = now;
+  r.side = r.side === 'L' ? 'R' : 'L';
+  const [el, wr, pinky, index] = r.side === 'L' ? [13, 15, 17, 19] : [14, 16, 18, 20];
+  if (vis[wr] < 0.5 || vis[el] < 0.5) return;
+  const W = video.videoWidth, H = video.videoHeight, px = (i) => ({ x: flat[i].x * W, y: flat[i].y * H });
+  const s = px(11), o = px(12), h = px(23), a = px(wr), b = px(pinky), c = px(index);
+  const torso = Math.hypot(s.x - h.x, s.y - h.y);
+  const box = Math.max(60, Math.hypot(s.x - h.x, s.y - h.y, o.x - s.x) * 0.62);
+  const x = (a.x + b.x + c.x) / 3 - box / 2, y = (a.y + b.y + c.y) / 3 - box / 2;
+  const g = cut.getContext('2d');
+  g.fillRect(0, 0, 256, 256);
+  g.drawImage(video, x, y, box, box, 0, 0, 256, 256);
+  let res;
+  try { res = r.hand.detect(cut); } catch (e) { console.warn(e); return; }
+  if (!res.landmarks[0]) return;
+  const at = (i) => ({ x: res.landmarks[0][i].x * box, y: res.landmarks[0][i].y * box });
+  r.coach.hand(r.side, readHand(res.worldLandmarks[0], world, r.side, { elbow: px(el), wrist: a, heel: at(0), middle: at(9), torso }), now / 1000);
 }
 
 /* ---------- Workout ---------- */
@@ -143,7 +191,7 @@ let facing = 'user';
 async function openCamera(r) {
   r.stream?.getTracks().forEach((t) => t.stop());
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false, video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+    audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } },
   });
   if (run !== r) { stream.getTracks().forEach((t) => t.stop()); return; }
   r.stream = stream;
@@ -181,9 +229,10 @@ async function start(key) {
     return;
   }
   if (run !== r) return;
-  $('msg').textContent = 'Loading the pose model. The first time takes a little longer.';
+  $('msg').textContent = 'Loading the coach. The first time takes a little longer.';
   try {
-    const model = await loadModel();
+    const model = await loadBody(size);
+    loadHand().then((h) => { r.hand = h; }).catch((e) => console.warn('No hand tracking', e));
     if (run !== r) return;
     r.model = model;
     r.missing = performance.now();
@@ -202,7 +251,7 @@ function stop() {
   r.lock?.release?.().catch(() => {});
   video.srcObject = null;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
-  if (r.coach.set.reps) { save(r.key, r.coach.set); r.coach.sets.push(r.coach.set); }
+  if (r.coach.set.log.length) { save(r.key, r.coach.set); r.coach.sets.push(r.coach.set); }
   return r;
 }
 
@@ -221,7 +270,9 @@ function tick(now) {
   if (!r.model || video.readyState < 2 || video.currentTime === r.lastFrame) return;
   r.lastFrame = video.currentTime;
   let res;
+  const began = performance.now();
   try { res = r.model.detectForVideo(video, now); } catch (e) { console.error(e); return; }
+  checkSpeed(r, performance.now() - began);
   const world = res.worldLandmarks[0], flat = res.landmarks[0];
   const g = $('overlay');
   if (g.width !== video.videoWidth || g.height !== video.videoHeight) { g.width = video.videoWidth; g.height = video.videoHeight; }
@@ -236,7 +287,9 @@ function tick(now) {
   }
   r.person = true;
   r.seenAt = now;
-  const vis = world.map((p) => p.visibility ?? 1);
+  // A joint outside the picture is a guess, so it never counts as seen.
+  const vis = world.map((p, i) => (flat[i].x < -0.02 || flat[i].x > 1.02 || flat[i].y < -0.02 || flat[i].y > 1.02 ? -1 : p.visibility ?? 1));
+  if (r.ex.palm || r.ex.wrist) lookAtHand(r, flat, r.coach.smooth ?? world, vis, now);
   const out = r.coach.update(world, vis, now / 1000);
   const color = out.state === 'live' ? COLORS.good : COLORS.idle;
   // Extra smoothing for the picture only. The form check uses the faster points.
@@ -267,10 +320,18 @@ function hint(r, now, text) {
 function show(r, out, now) {
   const { coach } = r;
   const rep = out.events.find((e) => e.type === 'rep');
-  const fault = out.events.find((e) => e.type === 'fault');
+  const miss = out.events.find((e) => e.type === 'miss');
+  const faults = out.events.filter((e) => e.type === 'fault');
+  const fault = faults.find((e) => e.id === miss?.id) ?? faults[0];
   const set = out.events.find((e) => e.type === 'set');
-  if (rep) coach.restFrom = null;
-  const said = fault && voice.cue(r, fault, rep?.n);
+  if (rep || miss) coach.restFrom = null;
+  // A wrong rep is always announced, even if its mistake was explained a moment ago.
+  const about = fault ?? (miss && { id: miss.id, about: coach.about[miss.id] });
+  const said = about && voice.cue(r, about, rep ? `${rep.n}.` : miss ? 'Not counted.' : '');
+  if (miss) {
+    if (!said && !voice.talking()) voice.speak('Not counted', 'count');
+    if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 50, 60]);
+  }
   if (rep) {
     const left = r.goal - rep.n;
     if (!said) {
@@ -287,20 +348,22 @@ function show(r, out, now) {
     save(r.key, set);
     const tip = !set.focus ? 'Great form. Rest, then do it again.'
       : `The main thing to work on: ${CUES[set.focus].name}. ${talk(r.key, set.focus, coach.about[set.focus]).short}.`;
-    voice.speak(`Set done. ${plural(set.reps, 'rep')}, ${set.clean} clean. ${tip}`, 'brief');
+    const wrong = set.log.length - set.reps;
+    voice.speak(`Set done. ${plural(set.reps, 'good rep')}${wrong ? `, and ${wrong} that I did not count` : ''}. ${tip}`, 'brief');
   }
 
   const last = coach.sets.at(-1);
-  const resting = coach.restFrom && !coach.set.reps && last;
+  const resting = coach.restFrom && !coach.set.log.length && last;
   const s = resting ? last : coach.set;
   const reached = r.goal && s.reps >= r.goal;
   $('count').textContent = s.reps;
   $('of').textContent = r.goal ? `/ ${r.goal}` : s.reps === 1 ? 'rep' : 'reps';
   $('setNo').textContent = `Set ${coach.sets.length + (resting ? 0 : 1)}`;
-  $('elbow').textContent = out.elbow ? `Elbow ${out.elbow}°` : '';
+  const palm = r.ex.palm && r.hand && out.state === 'live' ? coach.gripText(now / 1000) : '';
+  $('elbow').textContent = palm || (out.elbow ? `Elbow ${out.elbow}°` : '');
   benchCheck(r, out, now);
-  const marks = s.log.map((x) => (x.faults.length ? 'no' : 'ok'));
-  while (marks.length < r.goal) marks.push('');
+  const marks = s.log.map((x) => (!x.counted ? 'no' : x.faults.length ? 'warn' : 'ok'));
+  for (let i = s.reps; i < r.goal; i++) marks.push('');
   const sig = marks.join();
   if (r.sig !== sig) { r.sig = sig; $('ticks').replaceChildren(...marks.map((m) => Object.assign(document.createElement('i'), { className: m }))); }
 
@@ -339,6 +402,7 @@ const el = (tag, text = '', cls = '') => Object.assign(document.createElement(ta
 function showResult(r) {
   const { sets } = r.coach;
   const reps = sets.reduce((n, s) => n + s.reps, 0), clean = sets.reduce((n, s) => n + s.clean, 0);
+  const missed = sets.reduce((n, s) => n + s.log.length, 0) - reps;
   const wrong = mistakes(sets);
   r.redParts = [...new Set(wrong.flatMap((m) => CUES[m.id].parts))].flatMap((p) => (p === 'torso' ? [p] : [`L.${p}`, `R.${p}`]));
   result = r;
@@ -347,21 +411,21 @@ function showResult(r) {
   $('resName').textContent = r.ex.name;
   $('resReps').textContent = reps;
   $('resWord').textContent = reps === 1 ? 'rep' : 'reps';
-  $('resClean').textContent = clean === reps ? 'Every rep was clean' : `${clean} of ${reps} clean`;
-  $('resClean').style.color = clean / reps >= 0.7 ? '' : 'var(--bad)';
+  $('resClean').textContent = missed ? `${plural(missed, 'wrong rep')} not counted` : clean === reps ? 'Every rep was clean' : `${clean} of ${reps} clean`;
+  $('resClean').style.color = clean / (reps + missed) >= 0.7 ? '' : 'var(--bad)';
 
   const secs = Math.round((Date.now() - r.began) / 1000);
   // Average time between reps inside a set.
   const gaps = sets.flatMap((s) => s.log.slice(1).map((x, i) => x.t - s.log[i].t));
   const pace = gaps.length ? `${(gaps.reduce((a, b) => a + b, 0) / gaps.length).toFixed(1)} s` : '–';
-  const facts = [['Clean reps', `${Math.round((clean / reps) * 100)}%`], ['Time', `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`], ['Per rep', pace]];
+  const facts = [['Clean reps', `${Math.round((clean / (reps + missed)) * 100)}%`], ['Time', `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`], ['Per rep', pace]];
   $('facts').replaceChildren(...facts.map(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); return d; }));
 
   $('resSets').replaceChildren(...sets.map((s, i) => {
     const li = el('li'), bar = el('div');
     bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', `${s.clean} of ${s.reps} reps clean`);
-    bar.append(...s.log.map((x) => el('i', '', x.faults.length ? 'no' : '')));
+    bar.setAttribute('aria-label', `${s.clean} clean, ${s.log.length - s.reps} not counted`);
+    bar.append(...s.log.map((x) => el('i', '', !x.counted ? 'no' : x.faults.length ? 'warn' : '')));
     li.append(el('span', `Set ${i + 1}`), bar, el('em', r.goal ? `${s.reps} / ${r.goal}` : plural(s.reps, 'rep')));
     return li;
   }));
@@ -476,7 +540,7 @@ $('start').onclick = () => { history.pushState({}, ''); start(chosen); };
 $('again').onclick = () => { result = null; start(chosen); };
 $('done').onclick = () => history.back();
 $('end').onclick = () => {
-  if (!run.coach.sets.length && !run.coach.set.reps) return history.back();
+  if (!run.coach.sets.length && !run.coach.set.log.length) return history.back();
   showResult(stop());
 };
 // The phone's back button during a workout also shows the results.

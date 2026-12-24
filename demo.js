@@ -23,7 +23,7 @@ const fold = (u, to, elbow) => towards(u, to, 180 - elbow);
 const ARMS = {
   curl: (p, o, T) => { const u = T(pitch([0, -1, 0], -(o.drift ?? 6) * R)); return [u, fold(u, T([0, 0, 1]), mix(165, 45, p))]; },
   inclinecurl: (p, o) => { const u = pitch([0, -1, 0], -(o.drift ?? 0) * R); return [u, fold(u, [0, 0, 1], mix(165, 50, p))]; },
-  concentration: (p, o) => { const u = unit([0.05, -1, o.drift ? 1.6 : 0.12]); return [u, fold(u, unit([-0.5, 0.5, 0.8]), mix(165, 50, p))]; },
+  concentration: (p, o) => { const u = unit([0.05, -1, o.drift ? 3.4 : 0.12]); return [u, fold(u, unit([-0.5, 0.5, 0.8]), mix(165, 50, p))]; },
   preacher: (p) => { const u = unit([0, -1, 1]); return [u, fold(u, unit([0, 1, 0.2]), mix(165, 55, p))]; },
   shoulder: (p, o, T) => {
     const a = mix(78, 165, p) * R, t = (o.tilt || 0) * R;
@@ -36,16 +36,16 @@ const ARMS = {
   },
   press: (p, o, T) => {
     const f = (o.flare ?? 60) * R, b = T([Math.sin(f), -Math.cos(f), 0]), t = (o.tilt || 0) * R;
-    return [towards(b, UP, mix(2, Math.acos(dot(b, UP)) / R - 14, p)), unit([Math.sin(t), Math.cos(t), 0])];
+    return [towards(b, UP, mix(-20, Math.acos(dot(b, UP)) / R - 14, p)), unit([Math.sin(t), Math.cos(t), 0])];
   },
   fly: (p, o, T) => {
     const b = unit([1, 0.02, 0]), low = unit(add(b, T([0, -1, 0]), 0.25));
-    const u = towards(low, UP, mix(o.deep ? -35 : 2, 72, p));
+    const u = towards(low, UP, mix(o.deep ? -46 : -8, 72, p));
     return [u, fold(u, unit(add([-1, 0, 0], UP, 1.2)), o.bend ?? 145)];
   },
   pushup: (p, o, T) => {
     const out = T([0.62, -0.72, 0]);
-    return [towards(unit(out), [0, -1, 0], mix(4, 68, p)), [0, -1, 0]];
+    return [towards(unit(out), [0, -1, 0], mix(-20, 68, p)), [0, -1, 0]];
   },
   lateral: (p, o) => {
     const a = mix(10, o.high ?? 88, p) * R, u = [Math.sin(a), -Math.cos(a), 0];

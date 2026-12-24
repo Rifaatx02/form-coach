@@ -48,6 +48,7 @@ h1 { font: 900 clamp(2.4rem, 12vw, 3.6rem)/.88 var(--big); text-wrap: balance; }
 #ticks i { flex: 1; border-radius: 2px; background: #ffffff26; }
 #ticks i.ok { background: var(--good); }
 #ticks i.no { background: var(--bad); }
+#ticks i.warn { background: var(--amber); }
 #reps { position: absolute; left: 1rem; top: 1.5rem; display: flex; align-items: baseline; gap: .3rem; }
 #count { font: 900 6.6rem/.82 var(--big); font-variant-numeric: tabular-nums; }
 #count.hit { animation: hit .35s ease-out; }
@@ -87,6 +88,7 @@ h3 { font: 700 1.6rem/1 var(--big); margin: 1.7rem 0 .8rem; }
 #resSets div { display: flex; gap: 3px; height: 20px; }
 #resSets i { flex: 1; max-width: 22px; border-radius: 3px; background: var(--good); }
 #resSets i.no { background: var(--bad); }
+#resSets i.warn { background: var(--amber); }
 #resSets em { font-style: normal; text-align: right; color: var(--dim); }
 #fixes li { display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; padding: .8rem 0; border-top: 1px solid var(--line); }
 #fixes strong { font-size: 1.1rem; font-weight: 600; }
