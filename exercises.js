@@ -39,7 +39,7 @@ const fly = (bench) => ({
 const curl = (over = {}) => ({
   place: TURN, fast: 0.16,
   ready: (m) => m.lean < 45 && m.upperToTorso < 110,
-  progress: (m) => ramp(m.elbow, 145, 90),
+  progress: (m) => ramp(m.elbow, 145, 94),
   live: (m) => [Math.min(m.upperToTorso, m.upperToDown + 4) > 46 && 'elbowDrift', m.sway > 12 && 'swing', m.leanBack > 24 && 'leanBack'],
   palm: 'up', palmFrom: 0.45, wrist: 50,
   works: 'Biceps', muscles: ['biceps'], pose: 'curl', yaw: 28, grip: 'side',

@@ -32,10 +32,16 @@ function bones(g, at, vis, color, red, width) {
   g.lineCap = 'round';
   g.lineWidth = width;
   for (const isRed of [false, true]) for (const [a, b, part] of BONES) {
-    if (red.includes(part) !== isRed || vis(a) < 0.3 || vis(b) < 0.3) continue;
+    if (red.includes(part) !== isRed || vis(a) < 0.1 || vis(b) < 0.1) continue;
+    // Estimated parts are dashed and lighter.
+    const sure = Math.min(vis(a), vis(b)) >= 0.4;
+    g.globalAlpha = sure ? 1 : 0.6;
+    g.setLineDash(sure ? [] : [width * 1.5, width * 2]);
     g.strokeStyle = isRed ? COLORS.bad : color;
     g.beginPath(); g.moveTo(...at(a)); g.lineTo(...at(b)); g.stroke();
   }
+  g.globalAlpha = 1;
+  g.setLineDash([]);
 }
 
 // Simple stick figure for phones without WebGL 2.
@@ -167,7 +173,7 @@ function lookAtHand(r, flat, world, vis, now) {
   r.handAt = now;
   r.side = r.side === 'L' ? 'R' : 'L';
   const [el, wr, pinky, index] = r.side === 'L' ? [13, 15, 17, 19] : [14, 16, 18, 20];
-  if (vis[wr] < 0.5 || vis[el] < 0.5) return;
+  if (vis[wr] < 0.1) return;
   const W = video.videoWidth, H = video.videoHeight, px = (i) => ({ x: flat[i].x * W, y: flat[i].y * H });
   const s = px(11), o = px(12), h = px(23), a = px(wr), b = px(pinky), c = px(index);
   const torso = Math.hypot(s.x - h.x, s.y - h.y);
@@ -180,6 +186,10 @@ function lookAtHand(r, flat, world, vis, now) {
   try { res = r.hand.detect(cut); } catch (e) { console.warn(e); return; }
   if (!res.landmarks[0]) return;
   const at = (i) => ({ x: res.landmarks[0][i].x * box, y: res.landmarks[0][i].y * box });
+  // Make sure this is the right hand: it has to be near this wrist, and nearer to it than to the other one.
+  const found = { x: x + at(0).x, y: y + at(0).y }, other = px(r.side === 'L' ? 16 : 15);
+  const away = Math.hypot(found.x - a.x, found.y - a.y);
+  if (away > torso * 0.4 || away > Math.hypot(found.x - other.x, found.y - other.y)) return;
   r.coach.hand(r.side, readHand(res.worldLandmarks[0], world, r.side, { elbow: px(el), wrist: a, heel: at(0), middle: at(9), torso }), now / 1000);
 }
 
@@ -290,9 +300,12 @@ function tick(now) {
   }
   r.person = true;
   r.seenAt = now;
-  // A joint outside the picture is a guess, so it never counts as seen.
-  const vis = world.map((p, i) => (flat[i].x < -0.02 || flat[i].x > 1.02 || flat[i].y < -0.02 || flat[i].y > 1.02 ? -1 : p.visibility ?? 1));
-  if (r.ex.palm || r.ex.wrist) lookAtHand(r, flat, r.coach.smooth ?? world, vis, now);
+  // A joint just outside the picture is an estimate. Far outside, it is unknown.
+  const vis = world.map((p, i) => {
+    const off = Math.max(-flat[i].x, flat[i].x - 1, -flat[i].y, flat[i].y - 1);
+    return off > 0.1 ? -1 : off > 0.02 ? Math.min(0.3, p.visibility ?? 1) : p.visibility ?? 1;
+  });
+  if (r.ex.palm || r.ex.wrist || r.coach.hidden.length) lookAtHand(r, flat, r.coach.smooth ?? world, vis, now);
   const out = r.coach.update(world, vis, now / 1000);
   const color = out.state === 'live' ? COLORS.good : COLORS.idle;
   // Extra smoothing for the picture only. The form check uses the faster points.
@@ -367,7 +380,11 @@ function show(r, out, now) {
   $('of').textContent = r.goal ? `/ ${r.goal}` : s.reps === 1 ? 'rep' : 'reps';
   $('setNo').textContent = `Set ${coach.sets.length + (resting ? 0 : 1)}`;
   const palm = r.ex.palm && r.hand && out.state === 'live' ? coach.gripText(now / 1000) : '';
-  $('elbow').textContent = palm || (out.elbow ? `Elbow ${out.elbow}°` : '');
+  const hidden = out.state === 'live' && coach.hidden.length === 1 ? `${coach.hidden[0] === 'L' ? 'Left' : 'Right'} hand hidden, estimating` : '';
+  $('elbow').textContent = hidden || palm || (out.elbow ? `Elbow ${out.elbow}°` : '');
+  // Reps per arm, for lifts where the arms can take turns.
+  const per = (side) => s.log.filter((x) => x.counted && x.arms.includes(side)).length;
+  $('arms').textContent = !r.ex.bilateral && s.log.length ? `Left ${per('L')}, right ${per('R')}` : '';
   benchCheck(r, out, now);
   help(r, out, now);
   if (resting && !r.restSaid && now / 1000 - coach.restFrom > 90) {

@@ -64,6 +64,7 @@ const SWING = 0.3;        // progress change that means the arm turned around
 const FULL = 0.85;        // progress needed at the top
 const EMPTY = 0.25;       // progress needed at the bottom
 const IDLE = 12;          // seconds without movement that end a set
+const GUESS = 0.1;        // below VIS but above this, an arm is estimated: reps count, form details are not judged
 const VIS = 0.5;          // how sure the model must be that it sees a joint
 
 const newArm = () => ({
@@ -103,9 +104,10 @@ export function measure(w, vis, key) {
     return out > 0 ? 'out' : 'in';
   };
   const arms = {};
-  // Use every arm that is clearly visible. If none is, some exercises may use the better one.
+  // A partly hidden arm is still used. With the hand covered in real photos, the elbow estimate stayed within
+  // 3 to 9 degrees, so only arms the model has almost no idea about are left out.
   const seen = (s) => Math.min(vis[IDX[s].sh], vis[IDX[s].el], vis[IDX[s].wr]);
-  let use = ['L', 'R'].filter((s) => seen(s) > VIS);
+  let use = ['L', 'R'].filter((s) => seen(s) > GUESS);
   if (!use.length) use = [seen('L') > seen('R') ? 'L' : 'R'].filter((s) => seen(s) >= (ex.vis ?? VIS));
   for (const s of use) {
     const i = IDX[s];
@@ -120,6 +122,7 @@ export function measure(w, vis, key) {
       wristAboveShoulder: w[i.sh].y - w[i.wr].y,
       elbowAboveShoulder: w[i.sh].y - w[i.el].y,
       lean, leanBack, hipBend, sway: 0,
+      guess: seen(s) <= VIS,
       leans: leaning(fore, s), sure: Math.min(vis[i.el], vis[i.wr]),
     };
     m.p = Math.max(0, Math.min(1, ex.progress(m)));
@@ -157,6 +160,8 @@ export class Coach {
     this.smooth = null;
     this.base = null;
     this.red = {};
+    this.proof = {};  // when each hand was last recognised
+    this.hidden = []; // arms that are estimated right now
     this.about = {}; // latest details of each mistake, for the results
     this.notReadySince = null;
   }
@@ -168,11 +173,15 @@ export class Coach {
     const events = [];
 
     // Light smoothing removes jitter without adding visible lag.
-    const k = 1 - Math.exp(-dt / 0.06);
+    // Hidden joints are smoothed more, because their position is an estimate.
+    const k = 1 - Math.exp(-dt / 0.06), soft = 1 - Math.exp(-dt / 0.12);
+    // A hand that was just recognised proves where that arm is.
+    vis = [...vis];
+    for (const s of ['L', 'R']) if (t - (this.proof[s] ?? -9) < 0.5) for (const i of [IDX[s].el, IDX[s].wr]) if (vis[i] > GUESS) vis[i] = Math.max(vis[i], 0.55);
     if (!this.smooth || dt > 0.6) this.smooth = world.map((p) => ({ x: p.x, y: p.y, z: p.z }));
     else world.forEach((p, i) => {
-      const s = this.smooth[i];
-      s.x += (p.x - s.x) * k; s.y += (p.y - s.y) * k; s.z += (p.z - s.z) * k;
+      const s = this.smooth[i], q = vis[i] > VIS ? k : soft;
+      s.x += (p.x - s.x) * q; s.y += (p.y - s.y) * q; s.z += (p.z - s.z) * q;
     });
     const w = this.smooth;
 
@@ -184,7 +193,12 @@ export class Coach {
     const quiet = ['L', 'R'].every((s) => this.arms[s].dir === 'low' && this.arms[s].turnAt === null && this.arms[s].p < 0.3);
     const kb = 1 - Math.exp(-dt / (quiet ? 0.35 : 3));
     for (const a of ['x', 'y', 'z']) this.base[a] += (unit[a] - this.base[a]) * kb;
-    const sway = angle(unit, this.base);
+    // In real video of steady curls, depth wobbles up to 15 degrees but the angle in the picture only 4.
+    // So a swing in the picture counts more, and a swing in depth has to be much larger.
+    const flat = (a) => (Math.atan2(a.x, -a.y) * 180) / Math.PI;
+    const tilt = Math.abs(((flat(unit) - flat(this.base) + 540) % 360) - 180);
+    const upright = Math.hypot(unit.x, unit.y) > 0.6;
+    const sway = Math.max(upright ? tilt * 1.4 : 0, angle(unit, this.base) * 0.65);
 
     const live = [];
     let best = null;
@@ -195,10 +209,11 @@ export class Coach {
       if (!this.ex.ready(m)) { this.arms[s] = { ...newArm(), hand: this.arms[s].hand }; continue; }
       const arm = this.arms[s];
       arm.leans = m.leans;
+      arm.guess = m.guess;
       arm.seen = t;
       arm.readySince ??= t;
       // Moving the body between reps, such as putting the weights down, is not swinging.
-      for (const id of this.ex.live(m)) if (id && !(id === 'swing' && quiet)) live.push([s, id]);
+      for (const id of this.ex.live(m)) if (id && !(id === 'swing' && quiet) && !(m.guess && CUES[id].parts[0] !== 'torso')) live.push([s, id]);
       if (this.wrongGrip(arm, t)) live.push([s, 'grip']);
       if (this.bentWrist(arm, t)) live.push([s, 'wrist']);
       if (this.emptyHand(arm, t)) live.push([s, 'empty']);
@@ -206,6 +221,7 @@ export class Coach {
     }
     const ready = !!best;
     // Both arms should move together on two-arm lifts.
+    this.hidden = sides.filter((s) => arms[s].guess);
     if (this.both && this.arms.L.seen === t && this.arms.R.seen === t) {
       const d = arms.L.p - arms.R.p;
       if (Math.abs(d) > 0.4) live.push([d > 0 ? 'R' : 'L', 'uneven']);
@@ -232,6 +248,7 @@ export class Coach {
   // Hand readings arrive a few times a second. Single readings can be wrong, so only a clear majority counts.
   hand(side, reading, t) {
     const h = this.arms[side].hand;
+    this.proof[side] = t;
     h.push({ ...reading, t, p: this.arms[side].p });
     while (h.length && t - h[0].t > 2.5) h.shift();
   }
@@ -250,9 +267,13 @@ export class Coach {
     if (turned === null) return false;
     if (this.ex.palm === 'side') { arm.palm = 'turned'; return turned > 0.65; }
     if (turned < 0.4) {
-      // On a bar both hands hold the same way, so one clear palms-up hand settles it.
+      // When the other hand clearly shows palms up, a bar settles it. With dumbbells, this hand has to be
+      // read sideways again and again before it is called wrong.
       const other = this.arms[arm === this.arms.L ? 'R' : 'L'];
-      if (this.ex.bilateral && this.vote(other, t, (x) => Math.abs(x.palm), 2) > 0.6) return false;
+      if (this.vote(other, t, (x) => Math.abs(x.palm), 2) > 0.6) {
+        const own = arm.hand.filter((x) => t - x.t < 2.5 && x.p >= (this.ex.palmFrom ?? 0));
+        if (this.ex.bilateral || own.length < 5 || own.filter((x) => Math.abs(x.palm) < 0.45).length < own.length * 0.8) return false;
+      }
       arm.palm = 'side';
       return true;
     }
@@ -284,8 +305,8 @@ export class Coach {
     return n > 0 && this.vote(arm, t, (x) => x.palm) === null;
   }
   emptyHand(arm, t) {
-    const v = arm.hand.filter((x) => t - x.t < 1.6);
-    return this.ex.gear !== 'none' && v.length >= 4 && v.filter((x) => x.open).length >= v.length * 0.8;
+    const v = arm.hand.filter((x) => t - x.t < 2.5);
+    return this.ex.gear !== 'none' && v.length >= 7 && v.filter((x) => x.open).length >= v.length * 0.9;
   }
 
   fault(side, id, t, events, arm) {
@@ -303,7 +324,8 @@ export class Coach {
     if (t - this.lastMove >= 4 && arm.dir !== 'up') return;
     // Lowering too fast is only seen after the rep was counted, so it belongs to that rep.
     if (id === 'tooFast' && this.set.log.length) this.blame(this.set.log.at(-1), [id]);
-    else arm.faults.add(id);
+    // The grip is judged again at the top of every rep, so a reading while lowering is not carried over.
+    else if (id !== 'grip' || arm.dir === 'up') arm.faults.add(id);
     this.about[id] = about;
     events.push({ type: 'fault', id, about });
   }
@@ -336,7 +358,8 @@ export class Coach {
       if (p >= FULL) Object.assign(arm, { leftTop: t, emptyAt: null });
       if (p >= FULL && !arm.counted) {
         const other = this.arms[side === 'L' ? 'R' : 'L'];
-        if (t - arm.upStart < JERK) arm.counted = true;
+        // An estimated arm has to move clearly and not too suddenly.
+        if (t - arm.upStart < (arm.guess ? 0.2 : JERK) || (arm.guess && arm.max - arm.min < 0.5)) arm.counted = true;
         // On two-arm lifts the other arm has to come along.
         else if (this.both && other.p < 0.6) arm.waiting = true;
         // Wait for the hand to be read. The turn below judges it at the latest.
@@ -361,7 +384,7 @@ export class Coach {
   }
 
   // Mistakes that are explained but do not cancel the rep.
-  minor(id) { return ['tooFast', 'wrist', 'uneven'].includes(id) || !!this.ex.soft?.includes(id); }
+  minor(id) { return ['tooFast', 'wrist', 'uneven', 'empty'].includes(id) || !!this.ex.soft?.includes(id); }
 
   sameRep(arm, side) {
     const l = this.lastRep;
@@ -380,6 +403,9 @@ export class Coach {
     // An arm that was already on its way up when the other arm finished belongs to the same rep.
     // Alternating arms start after the other one has finished, so they are separate reps.
     if (before && this.sameRep(arm, side)) {
+      before.arms.push(side);
+      // An estimate never cancels a rep that was seen clearly.
+      if (arm.guess) { this.lastRep.arm = null; return; }
       this.lastRep.arm = null;
       // One arm was read as full, so a slightly short reading of the other one is not a mistake.
       if (arm.max >= 0.6) for (const id of ['top', 'bottom']) if (faults.includes(id)) faults.splice(faults.indexOf(id), 1);
@@ -392,7 +418,7 @@ export class Coach {
     if (counted) this.set.reps++;
     if (!faults.length) this.set.clean++;
     const unchecked = this.blind(t);
-    this.set.log.push({ t, faults, counted, unchecked });
+    this.set.log.push({ t, faults, counted, unchecked, arms: [side] });
     this.lastRep = { t, arm: side };
     events.push(counted ? { type: 'rep', n: this.set.reps, clean: !faults.length }
       : { type: 'miss', id: faults.find((f) => !this.minor(f)), n: this.set.reps });

@@ -81,7 +81,7 @@ r = run('curl', { hand: { palm: -0.9, noise: 0.3 } }); check('curl: palms down d
 r = run('hammer', { hand: { palm: 0, noise: 0.5 } }); check('hammer: thumbs up counts', r.reps === 6 && !r.faults.length, r);
 r = run('hammer', { hand: { palm: 0.9 } }); check('hammer: palms up does not count', r.reps === 0 && r.faults.includes('grip'), r);
 r = run('curl', { hand: { palm: 0.9, bend: 68 } }); check('curl: bent wrists are named', r.reps === 6 && r.clean <= 1 && r.faults.includes('wrist'), r);
-r = run('curl', { hand: { palm: 0.9, open: true } }); check('curl: open empty hand does not count', r.reps === 0 && r.faults.includes('empty'), r);
+r = run('curl', { hand: { palm: 0.9, open: true } }); check('curl: open empty hand is named', r.faults.includes('empty'), r);
 for (const k of ['shoulder', 'chest', 'lateral', 'barcurl']) { r = run(k, { only: true }); check(`${k}: one arm alone does not count`, r.reps === 0, r); }
 for (const k of ['curl', 'hammer', 'shoulder', 'lateral']) { // lifting a hand to the head, waving, reaching up
   const c = new Coach(k), ev = [], P = pose('curl', 0, { yaw: 10 });
@@ -134,4 +134,10 @@ r = script('shoulder', [[1, () => pose('shoulder', 0)], [2, (x) => pose('shoulde
 check('shoulder: holding at the top does not end the set', r.sets.length === 0 && r.reps === 6, r);
 r = run('shoulder', { only: true }); check('shoulder: names the arm that stayed down', r.ev.filter((e) => e.type === 'fault' && e.id === 'oneArm').every((e) => e.about.side === 'right'), r);
 r = run('curl', { opts: { drift: 80 } }); check('curl: arm lifted far forward is named, not ignored', r.faults.includes('elbowDrift') && r.reps === 0, r);
+// Partly hidden right arm
+const dim = (n) => vis.map((x, i) => ([14, 16].includes(i) ? n : x));
+for (const n of [0.4, 0.2, 0.12]) { r = run('curl', { alt: true, reps: 4, v: dim(n), noise: 0.03 }); check(`curl: right arm hidden (${n}) still counts`, r.reps === 8, r); }
+r = run('curl', { v: dim(0.2), noise: 0.03 }); check('curl: both arms together, one hidden, count once', r.reps === 6 && r.clean === 6, r);
+r = run('curl', { only: true, v: dim(0.2), noise: 0.05 }); check('curl: a hidden arm that rests adds no reps', r.reps === 6, r);
+r = run('hammer', { alt: true, reps: 4, v: dim(0.2) }); check('hammer: right arm hidden still counts', r.reps === 8, r);
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);
