@@ -1,0 +1,52 @@
+:root {
+  --bg: #101513; --panel: #18201d; --line: #2b3632; --text: #eef3ee; --dim: #9dafa6;
+  --good: #3fe08a; --bad: #ff5145; --idle: #7c8d85;
+  --num: "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 Roboto, system-ui, sans-serif; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:focus-visible { outline: 3px solid var(--good); outline-offset: -3px; }
+
+#home { max-width: 34rem; margin: 0 auto; padding: 2.5rem 1.25rem 2rem; }
+h1 { font: 700 2.7rem/1 var(--num); letter-spacing: -.01em; }
+.lead { color: var(--dim); margin: .75rem 0 1.5rem; }
+#list { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+#list li { border-bottom: 1px solid var(--line); }
+#list button { width: 100%; display: grid; grid-template-columns: 76px 1fr auto; gap: 1rem; align-items: center; text-align: left; padding: .6rem 0; }
+#list button:active { background: var(--panel); }
+#list canvas { width: 76px; height: 76px; }
+#list strong { display: block; font: 700 1.35rem/1.15 var(--num); }
+#list small { color: var(--dim); font-size: .85rem; }
+#list em { font: 700 1.2rem var(--num); color: var(--good); text-align: right; }
+.note { color: var(--dim); font-size: .85rem; margin-top: 1.5rem; }
+
+#workout { height: 100dvh; display: grid; grid-template-rows: 1fr 1fr; overflow: hidden; }
+#top, #bottom { position: relative; overflow: hidden; min-width: 0; min-height: 0; }
+#top { background: var(--panel); }
+#top.bad { box-shadow: inset 0 0 0 5px var(--bad); }
+#top.good { box-shadow: inset 0 0 0 5px var(--good); }
+#figure { position: absolute; inset: 0; width: 100%; height: 100%; }
+#reps { position: absolute; left: 1.1rem; top: .7rem; }
+#count { display: block; font: 700 6rem/.85 var(--num); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+#clean { color: var(--good); font: 700 1.1rem var(--num); }
+#info { position: absolute; right: 1.1rem; top: .9rem; text-align: right; font: 700 1.1rem/1.3 var(--num); }
+#info span { display: block; color: var(--dim); }
+#demo { position: absolute; right: .8rem; bottom: 4.2rem; width: 84px; height: 84px; opacity: .8; }
+#cue { position: absolute; left: 5px; right: 5px; bottom: 5px; padding: .6rem 1rem; text-align: center; font: 700 1.45rem/1.15 var(--num); }
+#cue:empty { display: none; }
+#cue.bad { background: var(--bad); color: #1c0503; }
+
+#bottom { background: #000; }
+#video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mirror { transform: scaleX(-1); }
+#msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 1.5rem 1.5rem 5rem; font-size: 1.1rem; }
+#msg:empty { display: none; }
+nav { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: .5rem; padding: .6rem .6rem calc(.6rem + env(safe-area-inset-bottom)); }
+nav button { flex: 1; min-height: 48px; border-radius: 8px; background: rgb(16 21 19 / .82); font-weight: 600; }
+#end { background: var(--text); color: var(--bg); }
+
+@media (orientation: landscape) {
+  #workout { grid-template: 1fr / 1fr 1fr; }
+}
