@@ -1,5 +1,6 @@
 // Run with: node test.mjs
-import { Coach, EXERCISES } from './engine.js';
+import { Coach, EXERCISES, mistakes, CUES } from './engine.js';
+import { talk, setup } from './coach.js';
 import { pose } from './demo.js';
 
 let seed = 7;
@@ -49,4 +50,16 @@ expect('triceps: elbows dropping', 'triceps', { opts: { drop: 55 } }, 'elbowUp')
 let r = run('curl', { alt: true, reps: 4 }); check('curl: alternating arms count separately', r.reps === 8 && r.clean === 8, r);
 r = run('curl', { idle: 12 }); check('set ends by itself after resting', r.sets.length === 1 && r.sets[0].reps === 6, r);
 r = run('shoulder', { v: vis.map((x, i) => (i > 22 ? 0.1 : x)) }); check('hips out of frame: no counting', r.reps === 0, r);
+r = run('curl', { hi: 0.45, idle: 12 });
+const mm = mistakes(r.c.sets); check('mistakes are listed per rep', mm[0]?.id === 'top' && mm[0].reps === 6 && r.sets[0].log.length === 6 && r.sets[0].focus === 'top', r);
+for (const k of Object.keys(EXERCISES)) { r = run(k, { period: 0.9 }); const s = r.c.set; check(`${k}: clean count matches the log`, s.clean === s.log.filter((x) => !x.faults.length).length && s.reps === s.log.length, r); }
+const about = (o) => { const x = run('shoulder', o); return [x.ev.find((e) => e.id === 'stackWrist')?.about, x]; };
+let [ab, x] = about({ opts: { tilt: 45 } }); check('shoulder: hands drifting out, both arms', ab?.dir === 'out' && ab.both, x);
+[ab, x] = about({ opts: { tilt: -45 } }); check('shoulder: hands tipping in', ab?.dir === 'in', x);
+r = run('shoulder', { lagR: 0.5 }); ab = r.ev.find((e) => e.id === 'uneven')?.about; check('shoulder: names the slower arm', ab?.side === 'right' && !ab.both, r);
+for (const k of Object.keys(EXERCISES)) {
+  const src = EXERCISES[k].live.toString(), ids = ['top', 'bottom', 'tooFast', ...(EXERCISES[k].bilateral ? ['uneven'] : []), ...[...src.matchAll(/'(\w+)'/g)].map((m) => m[1])];
+  const ok = setup(k) && ids.every((id) => CUES[id] && [true, false].every((both) => ['in', 'out', 'front', 'back', 'head', 'feet'].every((dir) => { const w = talk(k, id, { side: 'right', both, dir }); return ['short', 'full', 'why', 'tip'].every((f) => w[f] && !w[f].includes('undefined')) && w.short.length < 50; })));
+  check(`${k}: coach has words for every mistake (${ids.length})`, ok, run(k, { reps: 1 }));
+}
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);

@@ -1,6 +1,6 @@
 // App files: network first, so updates arrive. Pose model files: saved after the first load.
-const CACHE = 'form-coach-1';
-const FILES = ['./', 'style.css', 'app.js', 'engine.js', 'demo.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'form-coach-2';
+const FILES = ['./', 'style.css', 'app.js', 'engine.js', 'demo.js', 'body.js', 'coach.js', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
