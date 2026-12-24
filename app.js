@@ -1,5 +1,6 @@
-import { Coach, CUES, EXERCISES, mistakes } from './engine.js';
-import { PRAISE, setup, talk } from './coach.js';
+import { Coach, CUES, mistakes } from './engine.js';
+import { EXERCISES, GROUPS } from './exercises.js';
+import { PRAISE, talk } from './coach.js';
 import { pose } from './demo.js';
 import { rig, drawBody, pace } from './body.js';
 
@@ -7,16 +8,6 @@ const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 const $ = (id) => document.getElementById(id);
 const COLORS = { good: '#45dc83', bad: '#ff4b38', idle: '#b3a598' };
-
-// How each exercise looks on screen: muscles that light up, viewing angle, and dumbbell direction.
-const LOOK = {
-  curl: { works: 'Biceps', muscles: ['biceps'], yaw: 28, grip: 'side' },
-  shoulder: { works: 'Shoulders and triceps', muscles: ['delts', 'triceps'], yaw: 15, grip: 'side' },
-  chest: { works: 'Chest and triceps', muscles: ['chest', 'triceps'], yaw: 55, grip: 'side', bench: true },
-  lateral: { works: 'Side shoulders', muscles: ['delts'], yaw: 12, grip: 'front' },
-  row: { works: 'Upper back and biceps', muscles: ['back', 'biceps'], yaw: 105, grip: 'front' },
-  triceps: { works: 'Triceps', muscles: ['triceps'], yaw: 40, grip: 'front' },
-};
 
 /* ---------- Stick figure ---------- */
 
@@ -58,15 +49,24 @@ function stick(canvas, pts, { live = 0, red = [], mirror = false }) {
 }
 
 function body(canvas, key, pts, opts = {}) {
-  const look = LOOK[key];
-  const ok = drawBody(canvas, rig(pts, { grip: look.grip, mirror: opts.mirror, vis: opts.vis }), opts);
+  const { grip, gear } = EXERCISES[key];
+  const ok = drawBody(canvas, rig(pts, { grip, mirror: opts.mirror, vis: opts.vis }), { gear, ...opts });
   if (!ok) stick(canvas, pts, opts);
 }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 function demoPose(key, ms, turn = 0) {
   const p = still.matches ? 0.6 : (1 - Math.cos((ms / 3000) * 2 * Math.PI)) / 2;
-  return pose(key, p, { yaw: LOOK[key].yaw + turn });
+  return pose(key, p, { yaw: EXERCISES[key].yaw + turn });
+}
+// The demo also shows the worked muscles, the bench or seat, and a frame that fits the movement.
+function demo(canvas, key, ms, turn, opts = {}) {
+  const ex = EXERCISES[key], flat = ex.bench > 70 || ex.pose === 'pushup';
+  body(canvas, key, demoPose(key, ms, turn), {
+    muscles: ex.muscles, bench: !!ex.bench, seat: !!(ex.seat || (ex.bench && ex.bench < 70)),
+    wide: ex.pose === 'pushup' ? 0.98 : 0.8,
+    pin: ex.pose === 'pushup' ? -0.42 : ex.pin ?? null, bottom: flat ? -0.75 : ex.pin > 0 ? -1.05 : -0.72, top: flat ? 0.95 : 1.24, ...opts,
+  });
 }
 
 /* ---------- Voice ---------- */
@@ -168,7 +168,7 @@ async function start(key) {
   $('msg').textContent = 'Starting the camera…';
   voice.last = {}; voice.lastCue = -9e9;
   // The full briefing plays once per visit. Lifting interrupts it.
-  voice.speak(briefed.has(key) ? `${ex.name}. Ready when you are.` : `${ex.name}. ${ex.place} ${setup(key)}`, 'brief');
+  voice.speak(briefed.has(key) ? `${ex.name}. Ready when you are.` : `${ex.name}. ${ex.setup} ${ex.place}`, 'brief');
   briefed.add(key);
   keepAwake();
   requestAnimationFrame(tick);
@@ -211,13 +211,12 @@ function tick(now) {
   if (!r) return;
   requestAnimationFrame(tick);
   pace(now);
-  const look = LOOK[r.key];
   r.n = (r.n || 0) + 1;
   if (!r.person) {
     fit($('demo'));
-    body($('figure'), r.key, demoPose(r.key, now), { muscles: look.muscles, bench: look.bench });
+    demo($('figure'), r.key, now, 0);
   } else if (r.n % 3 === 0) {
-    body($('demo'), r.key, demoPose(r.key, now), { muscles: look.muscles, bench: look.bench, bottom: -0.35 });
+    demo($('demo'), r.key, now, 0, { fade: 0 });
   }
   if (!r.model || video.readyState < 2 || video.currentTime === r.lastFrame) return;
   r.lastFrame = video.currentTime;
@@ -299,6 +298,7 @@ function show(r, out, now) {
   $('of').textContent = r.goal ? `/ ${r.goal}` : s.reps === 1 ? 'rep' : 'reps';
   $('setNo').textContent = `Set ${coach.sets.length + (resting ? 0 : 1)}`;
   $('elbow').textContent = out.elbow ? `Elbow ${out.elbow}°` : '';
+  benchCheck(r, out, now);
   const marks = s.log.map((x) => (x.faults.length ? 'no' : 'ok'));
   while (marks.length < r.goal) marks.push('');
   const sig = marks.join();
@@ -311,11 +311,24 @@ function show(r, out, now) {
   const rest = resting ? Math.round(now / 1000 - coach.restFrom) : 0;
   const text = bad && out.cue ? talk(r.key, out.cue.id, out.cue.about).short
     : resting ? `Rest ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}`
+    : r.note && now < r.note.until ? r.note.text
     : reached ? 'Target reached'
     : out.state === 'live' ? ''
     : out.state === 'position' ? 'Get into the start position'
     : now - r.missing > 3500 && r.hintText ? r.hintText : r.ex.place;
   if (cue.textContent !== text) cue.textContent = text;
+}
+
+// Before the first rep, say it once if the bench angle looks clearly wrong.
+function benchCheck(r, out, now) {
+  const want = r.ex.bench;
+  if (!want || r.benchDone || r.coach.set.reps || r.coach.sets.length || out.state !== 'live') { r.benchOff = null; return; }
+  const text = want === 45 ? (out.lean < 25 ? 'Your bench looks too upright. Lower it to about 45 degrees.' : out.lean > 68 ? 'Your bench looks too flat. Raise it to about 45 degrees.' : null)
+    : want === 90 ? (out.lean < 68 ? 'Your bench looks tilted. Set it flat for this one.' : null)
+    : out.lean < 93 ? 'Your bench looks flat. For a decline press, your head has to be lower than your hips.' : null;
+  if (!text) { r.benchOff = null; return; }
+  r.benchOff ??= now;
+  if (now - r.benchOff > 1800) { r.benchDone = true; voice.speak(text, 'cue'); r.note = { text, until: now + 6000 }; }
 }
 
 /* ---------- Results ---------- */
@@ -366,8 +379,7 @@ function spin(now) {
   if (!result || $('result').hidden) return;
   requestAnimationFrame(spin);
   if (scrollY > 330) return;
-  const { key, redParts } = result, look = LOOK[key];
-  body($('resBody'), key, demoPose(key, now), { live: 1, red: redParts, bench: look.bench, bottom: key === 'chest' ? -0.7 : -0.5 });
+  demo($('resBody'), result.key, now, 0, { live: 1, red: result.redParts, muscles: [] });
 }
 
 /* ---------- Home and history ---------- */
@@ -390,25 +402,30 @@ const saved = read('form-coach-goals');
 const goals = Object.fromEntries(KEYS.map((k) => [k, Number.isInteger(saved[k]) ? saved[k] : 10]));
 let chosen = KEYS.includes(saved.last) ? saved.last : KEYS[0];
 
-for (const key of KEYS) {
-  const b = el('button', EXERCISES[key].name);
-  b.type = 'button';
-  b.onclick = () => choose(key);
-  $('strip').append(b);
-}
+const chip = (text, go) => { const b = el('button', text); b.type = 'button'; b.onclick = go; return b; };
+// Each muscle group remembers the exercise used last.
+const recent = Object.fromEntries(GROUPS.map((g) => [g, KEYS.find((k) => EXERCISES[k].group === g)]));
+$('groups').append(...GROUPS.map((g) => chip(g, () => choose(recent[g]))));
+const center = (box, b) => box.scrollTo({ left: b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2, behavior: still.matches ? 'auto' : 'smooth' });
 
 function choose(key) {
   chosen = key;
   const today = read('form-coach')[day()] || {};
   const sets = today[key] || [];
   $('exName').textContent = EXERCISES[key].name;
-  $('exWorks').textContent = LOOK[key].works;
+  $('exWorks').textContent = EXERCISES[key].works;
   $('exPlace').textContent = EXERCISES[key].place;
   $('today').textContent = sets.length ? `Today: ${plural(sets.length, 'set')}, ${plural(sets.reduce((n, s) => n + s.reps, 0), 'rep')}` : '';
-  [...$('strip').children].forEach((b, i) => {
-    b.setAttribute('aria-pressed', String(KEYS[i] === key));
-    if (KEYS[i] === key) $('strip').scrollTo({ left: b.offsetLeft - ($('strip').clientWidth - b.offsetWidth) / 2, behavior: still.matches ? 'auto' : 'smooth' });
-  });
+  const { group } = EXERCISES[key], keys = KEYS.filter((k) => EXERCISES[k].group === group);
+  recent[group] = key;
+  if ($('strip').dataset.group !== group) {
+    $('strip').dataset.group = group;
+    $('strip').replaceChildren(...keys.map((k) => chip(EXERCISES[k].name, () => choose(k))));
+  }
+  for (const [box, on] of [[$('groups'), GROUPS.indexOf(group)], [$('strip'), keys.indexOf(key)]]) {
+    [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === on)));
+    center(box, box.children[on]);
+  }
   setGoal(goals[key]);
 }
 function setGoal(n) {
@@ -450,10 +467,8 @@ function animate(now) {
   if ($('home').hidden) return;
   requestAnimationFrame(animate);
   pace(now);
-  const look = LOOK[chosen], turn = still.matches ? 0 : Math.sin(now / 2600) * 22;
-  body($('hero'), chosen, demoPose(chosen, now, turn), {
-    muscles: look.muscles, bench: look.bench, bottom: { chest: -0.75, row: -1 }[chosen] ?? -0.72, top: { chest: 0.95, row: 0.95 }[chosen] ?? 1.2, fade: chosen === 'chest' ? 0 : 1,
-  });
+  const turn = still.matches ? 0 : Math.sin(now / 2600) * 22;
+  demo($('hero'), chosen, now, turn);
 }
 home();
 

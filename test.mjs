@@ -1,6 +1,7 @@
 // Run with: node test.mjs
-import { Coach, EXERCISES, mistakes, CUES } from './engine.js';
-import { talk, setup } from './coach.js';
+import { Coach, mistakes, CUES } from './engine.js';
+import { EXERCISES } from './exercises.js';
+import { talk } from './coach.js';
 import { pose } from './demo.js';
 
 let seed = 7;
@@ -30,8 +31,8 @@ const check = (name, ok, r) => { if (!ok) bad++; console.log(ok ? 'ok  ' : 'FAIL
 
 for (const k of Object.keys(EXERCISES)) {
   let r = run(k); check(`${k}: 6 good reps, no false alarms`, r.reps === 6 && r.clean === 6 && !r.faults.length, r);
-  r = run(k, { hi: 0.45 }); check(`${k}: half reps are caught`, r.faults.includes('top') && r.clean === 0 && r.reps === 6, r);
-  r = run(k, { lo: 0.5 }); check(`${k}: not lowering is caught`, r.faults.includes('bottom'), r);
+  r = run(k, { hi: ['arnold', 'inclinefly'].includes(k) ? 0.6 : 0.45 }); check(`${k}: half reps are caught`, r.faults.includes('top') && r.clean === 0 && r.reps === 6, r);
+  r = run(k, { lo: EXERCISES[k].group === 'Biceps' ? 0.4 : 0.5 }); check(`${k}: not lowering is caught`, r.faults.includes('bottom'), r);
   r = run(k, { period: 0.9 }); check(`${k}: rushing is caught`, r.faults.includes('tooFast'), r);
   const one = vis.slice(); for (const i of [12, 14, 16]) one[i] = 0.2;
   r = run(k, { v: one }); check(`${k}: works with one arm hidden`, r.reps === 6 && r.clean === 6, r);
@@ -47,6 +48,21 @@ expect('lateral: too high', 'lateral', { opts: { high: 125 } }, 'tooHigh');
 expect('lateral: bent arms', 'lateral', { opts: { bend: 75 } }, 'bentArms');
 expect('row: too upright', 'row', { opts: { lean: 21 } }, 'bendOver');
 expect('triceps: elbows dropping', 'triceps', { opts: { drop: 55 } }, 'elbowUp');
+expect('fly: arms bending', 'fly', { opts: { bend: 85 } }, 'bentArms');
+expect('fly: too deep', 'fly', { opts: { deep: true } }, 'tooDeep');
+expect('incline: elbows flared', 'incline', { opts: { flare: 92 } }, 'flare');
+expect('push-up: hips sagging', 'pushup', { opts: { sag: 35 } }, 'hipsSag');
+expect('push-up: hips high', 'pushup', { opts: { sag: -42 } }, 'hipsHigh');
+expect('front raise: too high', 'front', { opts: { high: 130 } }, 'tooHigh');
+expect('rear fly: too upright', 'rear', { opts: { lean: 27 } }, 'bendOver');
+expect('upright row: too high', 'upright', { opts: { high: 122 } }, 'tooHigh');
+expect('incline curl: elbow forward', 'inclinecurl', { opts: { drift: 48 } }, 'elbowDrift');
+expect('concentration: elbow off the thigh', 'concentration', { opts: { drift: true } }, 'elbowDrift');
+expect('skull crusher: elbows moving', 'skull', { opts: { drop: 50 } }, 'elbowUp');
+expect('kickback: elbow dropping', 'kickback', { opts: { drop: 45 } }, 'elbowDrop');
+expect('pushdown: elbows forward', 'pushdown', { opts: { drift: 54 } }, 'elbowDrift');
+expect('dip: too deep', 'dip', { opts: { deep: true } }, 'tooDeep');
+expect('pulldown: leaning back', 'pulldown', { opts: { lean: -42 } }, 'leanBack');
 let r = run('curl', { alt: true, reps: 4 }); check('curl: alternating arms count separately', r.reps === 8 && r.clean === 8, r);
 r = run('curl', { idle: 12 }); check('set ends by itself after resting', r.sets.length === 1 && r.sets[0].reps === 6, r);
 r = run('shoulder', { v: vis.map((x, i) => (i > 22 ? 0.1 : x)) }); check('hips out of frame: no counting', r.reps === 0, r);
@@ -59,7 +75,7 @@ let [ab, x] = about({ opts: { tilt: 45 } }); check('shoulder: hands drifting out
 r = run('shoulder', { lagR: 0.5 }); ab = r.ev.find((e) => e.id === 'uneven')?.about; check('shoulder: names the slower arm', ab?.side === 'right' && !ab.both, r);
 for (const k of Object.keys(EXERCISES)) {
   const src = EXERCISES[k].live.toString(), ids = ['top', 'bottom', 'tooFast', ...(EXERCISES[k].bilateral ? ['uneven'] : []), ...[...src.matchAll(/'(\w+)'/g)].map((m) => m[1])];
-  const ok = setup(k) && ids.every((id) => CUES[id] && [true, false].every((both) => ['in', 'out', 'front', 'back', 'head', 'feet'].every((dir) => { const w = talk(k, id, { side: 'right', both, dir }); return ['short', 'full', 'why', 'tip'].every((f) => w[f] && !w[f].includes('undefined')) && w.short.length < 50; })));
+  const ok = EXERCISES[k].setup && ids.every((id) => CUES[id] && [true, false].every((both) => ['in', 'out', 'front', 'back', 'head', 'feet'].every((dir) => { const w = talk(k, id, { side: 'right', both, dir }); return ['short', 'full', 'why', 'tip'].every((f) => w[f] && !w[f].includes('undefined')) && w.short.length < 50; })));
   check(`${k}: coach has words for every mistake (${ids.length})`, ok, run(k, { reps: 1 }));
 }
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);

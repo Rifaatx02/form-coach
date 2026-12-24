@@ -1,6 +1,8 @@
 // Form rules and rep counting. No DOM in here, so it can be tested in Node.
 // Input: MediaPipe pose landmarks (33 points) in metres: x right, y down, z away from the camera.
 
+import { EXERCISES } from './exercises.js';
+
 export const IDX = {
   nose: 0,
   L: { sh: 11, el: 13, wr: 15, hip: 23, knee: 25, ankle: 27 },
@@ -17,7 +19,6 @@ export const angle = (a, b) => {
 const neg = (a) => ({ x: -a.x, y: -a.y, z: -a.z });
 const UP = { x: 0, y: -1, z: 0 };
 const DOWN = { x: 0, y: 1, z: 0 };
-const ramp = (v, from, to) => (v - from) / (to - from);
 
 // Mistakes. `parts` are the body parts that turn red. The coach's words are in coach.js.
 export const CUES = {
@@ -27,6 +28,10 @@ export const CUES = {
   stackWrist: { name: 'Wrists out of line', parts: ['fore'] },
   uneven: { name: 'Arms not level', parts: ['upper', 'fore'] },
   flare: { name: 'Elbows too wide', parts: ['upper'] },
+  tooDeep: { name: 'Going too deep', parts: ['upper'] },
+  elbowDrop: { name: 'Elbows dropping', parts: ['upper'] },
+  hipsSag: { name: 'Hips sagging', parts: ['torso'] },
+  hipsHigh: { name: 'Hips too high', parts: ['torso'] },
   tooHigh: { name: 'Raising too high', parts: ['upper', 'fore'] },
   bentArms: { name: 'Arms too bent', parts: ['fore'] },
   bendOver: { name: 'Standing too upright', parts: ['torso'] },
@@ -34,63 +39,6 @@ export const CUES = {
   top: { name: 'Half reps', parts: ['upper', 'fore'] },
   bottom: { name: 'Not going all the way back', parts: ['upper', 'fore'] },
   tooFast: { name: 'Lowering too fast', parts: ['fore'] },
-};
-
-// Elbow limits are looser than real joint angles: on real footage the model reads a full curl as 70 to 97 degrees.
-// progress: 0 = start of the rep, 1 = full squeeze or lockout.
-// live(m): faults that can be seen at any moment. ready(m): is the arm in position for this exercise.
-export const EXERCISES = {
-  curl: {
-    name: 'Bicep curl',
-    place: 'Prop the phone at waist height. Turn slightly to the side.',
-    ready: (m) => m.lean < 40 && m.upperToTorso < 75,
-    progress: (m) => ramp(m.elbow, 145, 90),
-    fast: 0.16, // seconds; lowering quicker than this is too fast (default 0.25)
-    live: (m) => [m.upperToTorso > 48 && 'elbowDrift', m.sway > 14 && 'swing'],
-  },
-  shoulder: {
-    name: 'Shoulder press',
-    place: 'Prop the phone at chest height. Face the camera.',
-    bilateral: true,
-    ready: (m) => m.lean < 45 && m.wristAboveShoulder > -0.08,
-    progress: (m) => ramp(m.elbow, 95, 150),
-    live: (m) => [m.leanBack > 22 && 'leanBack', m.foreToUp > 35 && 'stackWrist'],
-  },
-  chest: {
-    name: 'Chest press',
-    place: 'Put the phone to your side, near your feet, above bench height.',
-    bilateral: true,
-    ready: (m) => m.lean > 35 && m.wristAboveShoulder > 0.05,
-    progress: (m) => ramp(m.elbow, 100, 150),
-    live: (m) => [m.p < 0.4 && m.upperToTorso > 82 && 'flare', m.foreToUp > 35 && 'stackWrist'],
-  },
-  lateral: {
-    name: 'Lateral raise',
-    place: 'Prop the phone at chest height. Face the camera.',
-    bilateral: true,
-    ready: (m) => m.lean < 40,
-    progress: (m) => ramp(m.upperToTorso, 25, 80),
-    live: (m) => [
-      m.upperToTorso > 110 && 'tooHigh',
-      m.upperToTorso > 40 && m.elbow < 120 && 'bentArms',
-      m.sway > 14 && 'swing',
-    ],
-  },
-  row: {
-    name: 'Bent-over row',
-    place: 'Prop the phone at waist height. Stand side-on.',
-    ready: (m) => m.lean > 15,
-    progress: (m) => ramp(m.upperToDown, 12, Math.max(35, Math.min(85, m.lean)) + 3),
-    live: (m) => [m.lean < 28 && 'bendOver', m.sway > 16 && 'swing'],
-  },
-  triceps: {
-    name: 'Triceps extension',
-    fast: 0.2,
-    place: 'Prop the phone at chest height. Turn slightly to the side.',
-    ready: (m) => m.lean < 45 && m.upperToDown > 105,
-    progress: (m) => ramp(m.elbow, 90, 145),
-    live: (m) => [m.upperToDown < 138 && 'elbowUp', m.leanBack > 22 && 'leanBack'],
-  },
 };
 
 // Mistakes across several sets, most frequent first: [{ id, reps }]
@@ -167,6 +115,14 @@ export class Coach {
     const back = -(facing.x * unit.x + facing.z * unit.z) / (Math.hypot(facing.x, facing.z) || 1e-6);
     const leanBack = back > 0 ? (Math.asin(Math.min(1, back)) * 180) / Math.PI : 0;
     const sway = angle(unit, this.base);
+    // Bend at the hips for push-ups. Positive = hips sagging to the floor, negative = hips in the air.
+    let hipBend = 0;
+    if (Math.max(vis[25], vis[26]) > 0.5) {
+      const thigh = sub(mid(w[23], w[24]), mid(w[25], w[26]));
+      const line = sub(mid(w[11], w[12]), mid(w[25], w[26]));
+      const share = Math.max(0, Math.min(1, (thigh.x * line.x + thigh.y * line.y + thigh.z * line.z) / (len(line) ** 2)));
+      hipBend = angle(torsoUp, thigh) * Math.sign(thigh.y - line.y * share);
+    }
 
     // Which way a hand leans away from the line above the elbow.
     const across = sub(w[11], w[12]);
@@ -192,9 +148,10 @@ export class Coach {
         elbow: angle(neg(upper), fore),
         upperToTorso: angle(upper, neg(torsoUp)),
         upperToDown: angle(upper, DOWN),
+        upperToUp: angle(upper, UP),
         foreToUp: angle(fore, UP),
         wristAboveShoulder: w[i.sh].y - w[i.wr].y,
-        lean, leanBack, sway,
+        lean, leanBack, sway, hipBend,
       };
       m.p = Math.max(0, Math.min(1, this.ex.progress(m)));
       if (!this.ex.ready(m)) {
@@ -227,7 +184,7 @@ export class Coach {
 
     if (!ready) return this.finish(t, events, { state: 'position' });
     return this.finish(t, events, {
-      state: 'live', p: best.p, elbow: Math.round(best.elbow),
+      state: 'live', lean: Math.round(lean), p: best.p, elbow: Math.round(best.elbow),
     });
   }
 

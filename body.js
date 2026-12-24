@@ -63,7 +63,7 @@ precision highp float;
 in vec2 uv; out vec4 o;
 uniform vec3 S,U,F,head,headU,headF;
 uniform vec3 sh[2],el[2],wr[2],hand[2],grip[2],bi[2],hip[2],knee[2],ankle[2],toe[2];
-uniform float flexed[2], redU[2], redF[2], redT, M[5], bench, live, weights;
+uniform float flexed[2], redU[2], redF[2], redT, M[5], bench, seat, live, weights;
 uniform vec3 tint, glow;
 uniform vec4 view; // half width, half height, centre x, centre y
 uniform float px, fade;
@@ -147,8 +147,16 @@ float bell(vec3 p,int i){
 }
 float gear(vec3 p){
   float d=1e3;
-  if(weights>.5) d=min(bell(p,0),bell(p,1));
+  if(weights>.5&&weights<1.5) d=min(bell(p,0),bell(p,1));
+  if(weights>1.5){
+    vec3 g=hand[0]-hand[1]; g/=max(length(g),1e-4); vec3 q=p-(hand[0]+hand[1])*.5;
+    float y=abs(dot(q,g)), r=length(q-g*dot(q,g)), span=length(hand[0]-hand[1])*.5;
+    float plate=max(span+.16,.42), end=weights>2.5?plate+.13:span+.12;
+    d=max(r-.013,y-end);
+    if(weights>2.5){ vec2 w=abs(vec2(r,y-plate-.045))-vec2(.13,.03); d=min(d,length(max(w+.01,0.))+min(max(w.x,w.y)+.01,0.)-.01); }
+  }
   if(bench>.5){ vec3 q=abs(local(p)-vec3(0.,.3,-.17))-vec3(.13,.5,.03); d=min(d,length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-.02); }
+  if(seat>.5){ vec3 fw=normalize(cross(S,vec3(0.,1.,0.))); vec3 q=abs(vec3(dot(p,normalize(cross(vec3(0.,1.,0.),fw))),p.y+.135,dot(p,fw)-.1))-vec3(.15,.025,.2); d=min(d,length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-.02); }
   return d;
 }
 float map(vec3 p){ return min(skin(p),gear(p)); }
@@ -156,9 +164,9 @@ float map(vec3 p){ return min(skin(p),gear(p)); }
 void main(){
   vec3 ro=vec3(view.z,view.w,5.);
   vec3 rd=normalize(vec3(uv*view.xy,-5.));
-  vec3 mc=vec3(0.,.2,0.)-ro; float b=dot(mc,rd), h2=dot(mc,mc)-b*b;
-  if(h2>1.5){ o=vec4(0.); return; }
-  float t=b-sqrt(1.5-h2)+.0, tEnd=b+sqrt(1.5-h2), near=1., tn=t; bool hit=false;
+  vec3 mc=vec3(0.,.15,0.)-ro; float b=dot(mc,rd), h2=dot(mc,mc)-b*b;
+  if(h2>1.7){ o=vec4(0.); return; }
+  float t=b-sqrt(1.7-h2)+.0, tEnd=b+sqrt(1.7-h2), near=1., tn=t; bool hit=false;
   for(int i=0;i<64;i++){
     float d=map(ro+rd*t);
     if(d<near){ near=d; tn=t; }
@@ -246,7 +254,7 @@ export function pace(now) {
 
 /* opts: red: ['L.upper', 'torso', ...], live: 0..1, muscles: ['chest'], bench, weights,
    bottom / top: visible height range in metres, fade: soften the bottom edge */
-export function drawBody(canvas, r, { red = [], live = 0, muscles = [], bench = false, weights = true, bottom = -0.55, top = 1.22, x = 0, fade = 1 } = {}) {
+export function drawBody(canvas, r, { red = [], live = 0, muscles = [], bench = false, seat = false, gear = 'bells', pin = null, wide = 0.8, bottom = -0.55, top = 1.22, x = 0, fade = 1 } = {}) {
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
   if (!cw || !ch || !setup()) return !failed;
   const q = Math.min(detail, devicePixelRatio || 1);
@@ -262,10 +270,12 @@ export function drawBody(canvas, r, { red = [], live = 0, muscles = [], bench = 
   const on = (p) => (red.includes(p) ? 1 : 0);
   u1('redU', [on('L.upper'), on('R.upper')]); u1('redF', [on('L.fore'), on('R.fore')]);
   u1('redT', [on('torso')]); u1('M', MUSCLES.map((m) => (muscles.includes(m) ? 1 : 0)));
-  u1('bench', [bench ? 1 : 0]); u1('live', [live]); u1('weights', [weights ? 1 : 0]); u1('fade', [fade]);
+  u1('bench', [bench ? 1 : 0]); u1('live', [live]); u1('seat', [seat ? 1 : 0]); u1('weights', [{ none: 0, bells: 1, bar: 2, barbell: 3 }[gear]]); u1('fade', [fade]);
   u3('tint', [0.05, 0.52, 0.2]); u3('glow', [1, 0.42, 0.03]);
-  const hh = Math.max((top - bottom) / 2, (0.8 * h) / w), hw = (hh * w) / h;
-  g.uniform4f(loc('view'), hw, hh, x, bottom + hh);
+  const hh = Math.max((top - bottom) / 2, (wide * h) / w), hw = (hh * w) / h;
+  // With pinned hands (pull-ups, dips, push-ups) the body moves and the hands stay in place.
+  const lift = pin === null ? 0 : (r.L.hand[1] + r.R.hand[1]) / 2 - pin;
+  g.uniform4f(loc('view'), hw, hh, x, bottom + hh + lift);
   u1('px', [(2 * hh) / h]);
   g.drawArrays(g.TRIANGLES, 0, 3);
   const c = canvas.getContext('2d');

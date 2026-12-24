@@ -1,0 +1,187 @@
+// Every exercise: how it looks, how to set up, and the rules for good form.
+// Elbow limits are looser than real joint angles: on real footage the model reads a full curl as 70 to 97 degrees.
+//
+// Measurements in m (degrees unless noted):
+//   elbow, upperToTorso (0 = arm along the body), upperToDown / upperToUp (against gravity), foreToUp,
+//   wristAboveShoulder (metres), lean (0 = upright, 90 = lying), leanBack, sway, hipBend (+ sagging, - too high), p (progress)
+// progress: 0 = start of the rep, 1 = full squeeze or lockout.
+// ready: is the arm in position for this exercise.   live: mistakes that can be seen at any moment.
+// bench: wanted lean of the body. pose / opts: the demo movement in demo.js.
+
+const ramp = (v, from, to) => (v - from) / (to - from);
+const FRONT = 'Prop the phone at chest height. Face the camera.';
+const TURN = 'Prop the phone at waist height. Turn slightly to the side.';
+const SIDE = 'Prop the phone at waist height. Stand side-on.';
+const BENCH = 'Put the phone to your side, near your feet, a little above the bench.';
+const FEET = 'Put the phone past your feet, higher than the bench, pointing at you.';
+
+const press = (bench, flare = 82) => ({
+  bilateral: true, place: BENCH, bench, fast: 0.18,
+  ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > 0.03,
+  progress: (m) => ramp(m.elbow, 100, 150),
+  live: (m) => [m.p < 0.4 && m.upperToTorso > flare && 'flare', m.foreToUp > 35 && 'stackWrist'],
+  pose: 'press', yaw: 55, grip: 'side',
+});
+const fly = (bench) => ({
+  bilateral: true, place: FEET, bench, fast: 0.16,
+  ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > -0.25,
+  progress: (m) => ramp(m.upperToUp, 72, 32),
+  live: (m) => [m.elbow < 108 && 'bentArms', m.upperToUp > 112 && 'tooDeep'],
+  pose: 'fly', yaw: 40, grip: 'front',
+});
+const curl = (over = {}) => ({
+  place: TURN, fast: 0.16,
+  ready: (m) => m.lean < 40 && m.upperToTorso < 75,
+  progress: (m) => ramp(m.elbow, 145, 90),
+  live: (m) => [m.upperToTorso > 48 && 'elbowDrift', m.sway > 14 && 'swing'],
+  works: 'Biceps', muscles: ['biceps'], pose: 'curl', yaw: 28, grip: 'side',
+  ...over,
+});
+const overhead = (over = {}) => ({
+  place: FRONT, bilateral: true,
+  ready: (m) => m.lean < 45 && m.wristAboveShoulder > -0.08,
+  progress: (m) => ramp(m.elbow, 95, 150),
+  live: (m) => [m.leanBack > 22 && 'leanBack', m.foreToUp > 35 && 'stackWrist'],
+  works: 'Shoulders and triceps', muscles: ['delts', 'triceps'], pose: 'shoulder', yaw: 15, grip: 'side',
+  ...over,
+});
+const row = (over = {}) => ({
+  place: SIDE,
+  ready: (m) => m.lean > 15,
+  progress: (m) => ramp(m.upperToDown, 12, Math.max(35, Math.min(85, m.lean)) + 3),
+  live: (m) => [m.lean < 28 && 'bendOver', m.sway > 16 && 'swing'],
+  works: 'Upper back and biceps', muscles: ['back', 'biceps'], pose: 'row', yaw: 105, grip: 'front', opts: { lean: 50 },
+  ...over,
+});
+const pull = (over = {}) => ({
+  bilateral: true, place: 'Prop the phone in front of you, at chest height.',
+  ready: (m) => m.lean < 45 && m.wristAboveShoulder > -0.15,
+  progress: (m) => ramp(m.upperToDown, 135, 65),
+  live: (m) => [m.leanBack > 35 && 'leanBack', m.sway > 18 && 'swing'],
+  works: 'Back and biceps', muscles: ['back', 'biceps'], pose: 'pull', yaw: 160, grip: 'side',
+  ...over,
+});
+
+export const EXERCISES = {
+  /* Chest */
+  chest: { group: 'Chest', name: 'Flat chest press', works: 'Middle chest and triceps', muscles: ['chest', 'triceps'], ...press(90),
+    setup: 'Set the bench flat. Lie down with your feet on the floor. Pull your shoulder blades together, and hold the dumbbells above your chest.' },
+  incline: { group: 'Chest', name: 'Incline chest press', works: 'Upper chest and front shoulders', muscles: ['chest', 'delts'], ...press(45),
+    setup: 'Set the bench to about 45 degrees, or a little lower. Back flat on the pad, feet on the floor, dumbbells above your upper chest.' },
+  decline: { group: 'Chest', name: 'Decline chest press', works: 'Lower chest and triceps', muscles: ['chest', 'triceps'], ...press(110),
+    setup: 'Set the bench so your head is lower than your hips. Hook your feet in tight, and hold the dumbbells above your lower chest.' },
+  benchbar: { group: 'Chest', name: 'Barbell bench press', works: 'Chest and triceps', muscles: ['chest', 'triceps'], ...press(90), gear: 'barbell',
+    setup: 'Lie flat with your eyes under the bar. Hands a little wider than your shoulders, shoulder blades together, feet on the floor. Use safety arms or a spotter.' },
+  fly: { group: 'Chest', name: 'Flat dumbbell fly', works: 'Chest', muscles: ['chest'], ...fly(90),
+    setup: 'Set the bench flat. Hold the dumbbells above your chest, palms facing each other, with a small bend in your elbows.' },
+  inclinefly: { group: 'Chest', name: 'Incline dumbbell fly', works: 'Upper chest', muscles: ['chest'], ...fly(45),
+    setup: 'Set the bench to about 45 degrees. Dumbbells above your upper chest, palms facing each other, small bend in your elbows.' },
+  pushup: { group: 'Chest', name: 'Push-up', works: 'Chest, triceps and core', muscles: ['chest', 'triceps'], bilateral: true, place: 'Put the phone on the floor, to your side, far enough to see your whole body.',
+    ready: (m) => m.lean > 50 && m.wristAboveShoulder < -0.05,
+    progress: (m) => ramp(m.elbow, 100, 148),
+    live: (m) => [m.hipBend > 24 && 'hipsSag', m.hipBend < -30 && 'hipsHigh'],
+    pose: 'pushup', yaw: 75, grip: 'side', gear: 'none',
+    setup: 'Hands under your shoulders. Make one straight line from your head to your heels, and squeeze your stomach and glutes.' },
+
+  /* Shoulders */
+  shoulder: { group: 'Shoulders', name: 'Shoulder press', ...overhead(),
+    setup: 'Hold the dumbbells beside your ears, palms forward. Elbows at shoulder height, stomach tight.' },
+  arnold: { group: 'Shoulders', name: 'Arnold press', ...overhead({ pose: 'arnold', works: 'Front shoulders and triceps',
+      live: (m) => [m.leanBack > 22 && 'leanBack', m.p > 0.6 && m.foreToUp > 35 && 'stackWrist'] }),
+    setup: 'Start with the dumbbells in front of your face, palms towards you. Turn your palms forward as you press up.' },
+  lateral: { group: 'Shoulders', name: 'Lateral raise', works: 'Side shoulders', muscles: ['delts'], bilateral: true, place: FRONT,
+    ready: (m) => m.lean < 40,
+    progress: (m) => ramp(m.upperToTorso, 25, 80),
+    live: (m) => [m.upperToTorso > 110 && 'tooHigh', m.upperToTorso > 40 && m.elbow < 120 && 'bentArms', m.sway > 14 && 'swing'],
+    pose: 'lateral', yaw: 12, grip: 'front',
+    setup: 'Stand tall, dumbbells by your sides, with a small bend in your elbows.' },
+  front: { group: 'Shoulders', name: 'Front raise', works: 'Front shoulders', muscles: ['delts'], place: TURN,
+    ready: (m) => m.lean < 40,
+    progress: (m) => ramp(m.upperToTorso, 25, 76),
+    live: (m) => [m.upperToTorso > 114 && 'tooHigh', m.upperToTorso > 40 && m.elbow < 115 && 'bentArms', m.sway > 14 && 'swing'],
+    pose: 'front', yaw: 45, grip: 'side',
+    setup: 'Stand tall, dumbbells in front of your thighs, palms facing you, arms almost straight.' },
+  rear: { group: 'Shoulders', name: 'Rear delt fly', works: 'Rear shoulders and upper back', muscles: ['delts', 'back'], bilateral: true, place: 'Prop the phone at waist height. Face the camera, then bend forward.',
+    ready: (m) => m.lean > 20,
+    progress: (m) => ramp(m.upperToDown, 22, 68),
+    live: (m) => [m.lean < 35 && 'bendOver', m.upperToDown > 40 && m.elbow < 100 && 'bentArms', m.sway > 16 && 'swing'],
+    pose: 'rear', yaw: 150, grip: 'front', opts: { lean: 65 },
+    setup: 'Push your hips back and bend forward until your chest almost faces the floor. Let the dumbbells hang, with a small bend in your elbows.' },
+  upright: { group: 'Shoulders', name: 'Upright row', works: 'Side shoulders and traps', muscles: ['delts', 'back'], bilateral: true, place: FRONT,
+    ready: (m) => m.lean < 40,
+    progress: (m) => ramp(m.upperToDown, 22, 68),
+    live: (m) => [m.upperToDown > 104 && 'tooHigh', m.sway > 14 && 'swing'],
+    pose: 'upright', yaw: 15, grip: 'side',
+    setup: 'Stand tall, dumbbells in front of your thighs, a little wider than your hips. Your elbows will lead the movement.' },
+
+  /* Back */
+  row: { group: 'Back', name: 'Bent-over row', ...row(),
+    setup: 'Bend your knees a little, push your hips back and lean forward. Keep your back flat, and let your arms hang.' },
+  onearm: { group: 'Back', name: 'One-arm row', ...row({ pose: 'onearm', opts: { lean: 65 }, yaw: 105, live: (m) => [m.lean < 35 && 'bendOver', m.sway > 16 && 'swing'] }),
+    setup: 'Put one hand and one knee on the bench. Keep your back flat like a table, and let the other arm hang straight down.' },
+  pulldown: { group: 'Back', name: 'Lat pulldown', ...pull({ gear: 'bar', opts: { legs: 'sit' }, seat: true }),
+    setup: 'Lock your knees under the pad. Hands wider than your shoulders, chest up, and lean back only a little.' },
+  pullup: { group: 'Back', name: 'Pull-up', ...pull({ gear: 'bar', pin: 0.86 }),
+    setup: 'Hang from the bar with your hands a little wider than your shoulders. Arms straight, legs still, stomach tight.' },
+  cablerow: { group: 'Back', name: 'Seated cable row', works: 'Middle back and biceps', muscles: ['back', 'biceps'], bilateral: true, place: 'Prop the phone at chest height, to your side.', fast: 0.16,
+    ready: (m) => m.lean < 45 && m.wristAboveShoulder < 0.1,
+    progress: (m) => ramp(m.elbow, 145, 95),
+    live: (m) => [m.leanBack > 28 && 'leanBack', m.sway > 15 && 'swing'],
+    pose: 'cablerow', yaw: 110, grip: 'front', gear: 'none', opts: { legs: 'sit' }, seat: true,
+    setup: 'Sit tall with your knees slightly bent. Arms straight in front of you, chest up, shoulders down.' },
+
+  /* Biceps */
+  curl: { group: 'Biceps', name: 'Bicep curl', ...curl(),
+    setup: 'Stand tall with your feet under your hips. Arms straight, palms forward, elbows by your sides.' },
+  hammer: { group: 'Biceps', name: 'Hammer curl', ...curl({ works: 'Biceps and forearms', grip: 'front' }),
+    setup: 'Stand tall, arms straight, palms facing each other. Keep your thumbs up the whole time.' },
+  inclinecurl: { group: 'Biceps', name: 'Incline curl', ...curl({ works: 'Biceps, long head', bench: 45, place: 'Prop the phone at waist height, to your side.', yaw: 50, pose: 'inclinecurl',
+      ready: (m) => m.lean > 12 && m.lean < 75 && m.upperToDown < 70,
+      live: (m) => [m.upperToDown > 38 && 'elbowDrift'] }),
+    setup: 'Set the bench to about 45 degrees. Lie back with your shoulders on the pad, and let your arms hang straight down.' },
+  concentration: { group: 'Biceps', name: 'Concentration curl', ...curl({ pose: 'concentration', yaw: 30, seat: true, place: 'Prop the phone at knee height. Face the camera, turned slightly.',
+      ready: (m) => m.lean < 75 && m.upperToDown < 75,
+      live: (m) => [m.upperToDown > 52 && 'elbowDrift', m.sway > 15 && 'swing'] }),
+    setup: 'Sit with your legs wide. Lean forward, and rest the back of your upper arm on the inside of your thigh.' },
+  preacher: { group: 'Biceps', name: 'Preacher curl', ...curl({ pose: 'preacher', yaw: 50, seat: true, place: 'Prop the phone at chest height, to your side.',
+      ready: (m) => m.lean < 50 && m.upperToDown > 12 && m.upperToDown < 95,
+      live: (m) => [m.sway > 14 && 'swing'] }),
+    setup: 'Sit with your armpits at the top of the pad. Upper arms flat on the pad, palms up.' },
+  barcurl: { group: 'Biceps', name: 'Barbell curl', ...curl({ bilateral: true, gear: 'barbell', yaw: 20 }),
+    setup: 'Stand tall, hands at shoulder width, palms up. Elbows by your sides, and the bar at your thighs.' },
+
+  /* Triceps */
+  triceps: { group: 'Triceps', name: 'Overhead extension', works: 'Triceps, long head', muscles: ['triceps'], place: 'Prop the phone at chest height. Turn slightly to the side.', fast: 0.2,
+    ready: (m) => m.lean < 45 && m.upperToDown > 105,
+    progress: (m) => ramp(m.elbow, 90, 145),
+    live: (m) => [m.upperToDown < 138 && 'elbowUp', m.leanBack > 22 && 'leanBack'],
+    pose: 'triceps', yaw: 40, grip: 'front',
+    setup: 'Lift the dumbbells over your head. Elbows point up, close to your ears. Then bend them and lower behind your head.' },
+  skull: { group: 'Triceps', name: 'Skull crusher', works: 'Triceps', muscles: ['triceps'], place: BENCH, bench: 90, fast: 0.2,
+    ready: (m) => m.lean > 40 && m.upperToUp < 65,
+    progress: (m) => ramp(m.elbow, 90, 145),
+    live: (m) => [m.upperToUp > 42 && 'elbowUp'],
+    pose: 'skull', yaw: 60, grip: 'front',
+    setup: 'Lie flat. Hold the dumbbells above your shoulders, palms facing each other. Only your forearms will move.' },
+  closegrip: { group: 'Triceps', name: 'Close-grip press', works: 'Triceps and inner chest', muscles: ['triceps', 'chest'], ...press(90, 62), opts: { flare: 22 },
+    setup: 'Lie flat. Hold the dumbbells close together above your chest, palms facing each other, elbows near your ribs.' },
+  kickback: { group: 'Triceps', name: 'Triceps kickback', works: 'Triceps', muscles: ['triceps'], place: SIDE, fast: 0.2,
+    ready: (m) => m.lean > 20 && m.upperToTorso < 60,
+    progress: (m) => ramp(m.elbow, 100, 145),
+    live: (m) => [m.lean < 32 && 'bendOver', m.upperToTorso > 36 && 'elbowDrop'],
+    pose: 'kickback', yaw: 95, grip: 'front', opts: { lean: 60 },
+    setup: 'Push your hips back and lean forward with a flat back. Lift your elbows until your upper arms are in line with your body.' },
+  pushdown: { group: 'Triceps', name: 'Cable pushdown', works: 'Triceps', muscles: ['triceps'], bilateral: true, place: TURN, fast: 0.2,
+    ready: (m) => m.lean < 40 && m.upperToTorso < 70,
+    progress: (m) => ramp(m.elbow, 95, 145),
+    live: (m) => [m.upperToTorso > 46 && 'elbowDrift', m.sway > 14 && 'swing'],
+    pose: 'pushdown', yaw: 40, grip: 'side', gear: 'bar',
+    setup: 'Stand close to the cable. Elbows by your sides, hands at chest height, and lean forward just a little.' },
+  dip: { group: 'Triceps', name: 'Bench dip', works: 'Triceps and chest', muscles: ['triceps', 'chest'], bilateral: true, place: 'Put the phone to your side, at knee height.',
+    ready: (m) => m.lean < 45 && m.wristAboveShoulder < -0.12,
+    progress: (m) => ramp(m.elbow, 105, 148),
+    live: (m) => [m.p < 0.4 && m.upperToDown > 102 && 'tooDeep'],
+    pose: 'dip', yaw: 65, grip: 'side', gear: 'none', opts: { legs: 'sit' }, pin: -0.12,
+    setup: 'Hands on the edge of the bench beside your hips. Slide your hips just off the bench, with your chest up.' },
+};
+export const GROUPS = [...new Set(Object.values(EXERCISES).map((e) => e.group))];

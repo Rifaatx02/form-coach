@@ -19,10 +19,14 @@ canvas { display: block; }
 #hero { width: 100%; height: 100%; }
 #today { position: absolute; left: 1.25rem; top: 1rem; color: var(--dim); }
 #pick { min-width: 0; padding: 0 1.25rem calc(1rem + env(safe-area-inset-bottom)); }
-h1 { font: 900 clamp(3rem, 15.5vw, 4.4rem)/.86 var(--big); text-wrap: balance; }
+h1 { font: 900 clamp(2.4rem, 12vw, 3.6rem)/.88 var(--big); text-wrap: balance; }
 #exWorks { color: var(--amber); font-weight: 600; margin-top: .4rem; }
-#strip { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; margin: .9rem -1.25rem; padding: 3px 1.25rem; }
-#strip::-webkit-scrollbar { display: none; }
+#groups, #strip { position: relative; display: flex; overflow-x: auto; scrollbar-width: none; margin: 0 -1.25rem; padding: 3px 1.25rem; }
+#groups::-webkit-scrollbar, #strip::-webkit-scrollbar { display: none; }
+#groups { gap: 1.3rem; margin-top: .5rem; }
+#groups button { flex: none; min-height: 44px; color: var(--dim); font: 700 1.35rem/1 var(--big); }
+#groups button[aria-pressed="true"] { color: var(--amber); box-shadow: inset 0 -3px var(--amber); }
+#strip { gap: .4rem; margin-block: .6rem .8rem; }
 #strip button { flex: none; min-height: 44px; padding: 0 1rem; border-radius: 10px; background: var(--raise); color: var(--dim); }
 #strip button[aria-pressed="true"] { background: var(--text); color: var(--ink); }
 #target { display: grid; grid-template-columns: 1fr 52px 5.4rem 52px; align-items: center; margin-bottom: .9rem; }
@@ -31,7 +35,7 @@ h1 { font: 900 clamp(3rem, 15.5vw, 4.4rem)/.86 var(--big); text-wrap: balance; }
 #goal { text-align: center; font: 900 2.9rem/1 var(--big); font-variant-numeric: tabular-nums; }
 #goal.free { font-size: 1.35rem; }
 #start { width: 100%; min-height: 62px; border-radius: 12px; font: 900 1.9rem/1 var(--big); }
-#exPlace { color: var(--dim); font-size: .9rem; margin-top: .7rem; min-height: 2.6em; }
+#exPlace { color: var(--dim); font-size: .9rem; margin-top: .6rem; min-height: 2.6em; }
 
 /* Workout */
 #workout { height: 100dvh; display: grid; grid-template-rows: 1fr 1fr; overflow: hidden; }
@@ -96,7 +100,7 @@ h3 { font: 700 1.6rem/1 var(--big); margin: 1.7rem 0 .8rem; }
 @media (orientation: landscape) {
   #home { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
   #pick { align-self: center; max-height: 100%; overflow-y: auto; padding-top: .8rem; min-width: 0; }
-  h1 { font-size: 2.8rem; }
+  h1 { font-size: 2.3rem; }
   #workout { grid-template: 1fr / 1fr 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { #count.hit { animation: none; } }
