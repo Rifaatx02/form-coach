@@ -215,7 +215,8 @@ export class Coach {
     this.outside = ['L', 'R'].filter((s) => vis[IDX[s].wr] < 0); // hands that left the picture
     this.turn = this.turn === null ? turn : this.turn + (turn - this.turn) * (1 - Math.exp(-dt / 0.6));
     const sides = Object.keys(arms);
-    if (!sides.length || !hips) return this.finish(t, events, { state: 'frame' });
+    // Hanging from a bar, the hips often drop out of the picture. The arms are enough there.
+    if (!sides.length || (!hips && this.ex.pose !== 'pull')) return this.finish(t, events, { state: 'frame' });
     if (!this.base) this.base = unit;
     // Between reps the reference follows quickly, so bending down or standing up is not mistaken for swinging.
     const quiet = ['L', 'R'].every((s) => this.arms[s].dir === 'low' && this.arms[s].turnAt === null && this.arms[s].p < 0.3);
@@ -302,7 +303,11 @@ export class Coach {
     if (this.ex.pose === 'press' && this.turn > 35 && arm !== this.arms[this.near]) return false;
     const turned = this.vote(arm, t, (x) => Math.abs(x.palm), need);
     if (turned === null) return false;
-    if (this.ex.palm === 'side') { arm.palm = 'turned'; return turned > 0.65; }
+    if (this.ex.palm === 'side') {
+      arm.palm = 'turned';
+      // On a bench, readings that fit the wrong hand made a correct close-grip press look turned.
+      return turned > 0.65 && (this.ex.pose !== 'press' || arm.hand.every((x) => x.match === undefined) || this.vote(arm, t, (x) => (x.match ? Math.abs(x.palm) : null), need) > 0.65);
+    }
     if (turned < 0.4) {
       // When the other hand clearly shows palms up, a bar settles it. With dumbbells, this hand has to be
       // read sideways again and again before it is called wrong.
@@ -338,8 +343,9 @@ export class Coach {
     const out = rest.filter((m) => m.out).length > low.length / 2;
     if (this.turn < 40) return high.length > 0 && median(low) + high.sort((a, b) => a - b)[Math.floor(high.length * 0.2)] > WIDE_FRONT + (done ? 0 : 0.5) - (out ? 0.4 : 0);
     const m = rest.map((x) => x.upperToTorso);
-    // An upper arm above 110 degrees at the bottom of a press is a wrong reading.
-    return this.turn > SIDE_ON && median(low) > WIDE_SIDE && median(m) > 56 && median(m) < 110;
+    // Wide presses read a gap of 1.2 to 1.6 from the side. More than that means the view is not really from the side:
+    // a correct press by another lifter, filmed half-side, read 1.8 to 1.9.
+    return this.turn > SIDE_ON && median(low) > WIDE_SIDE && median(low) < 1.7 && median(m) > 56 && median(m) < 110;
   }
   palmsDown(t) {
     return ['L', 'R'].every((s) => {

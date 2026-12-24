@@ -487,7 +487,7 @@ function help(r, out, now) {
 function benchCheck(r, out, now) {
   const want = r.ex.bench;
   if (!want || r.benchDone || r.coach.set.reps || r.coach.sets.length || out.state !== 'live') { r.benchOff = null; return; }
-  const text = want === 45 ? (out.lean < 25 ? 'Your bench looks too upright. Lower it to about 45 degrees.' : out.lean > 68 ? 'Your bench looks too flat. Raise it to about 45 degrees.' : null)
+  const text = want === 45 ? (out.lean < 25 ? 'Your bench looks too upright. Lower it to between 30 and 45 degrees.' : out.lean > 76 ? 'Your bench looks too flat. Raise it to at least 30 degrees.' : null)
     : want === 90 ? (out.lean < 68 ? 'Your bench looks tilted. Set it flat for this one.' : null)
     : out.lean < 93 ? 'Your bench looks flat. For a decline press, your head has to be lower than your hips.' : null;
   if (!text) { r.benchOff = null; return; }

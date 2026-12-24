@@ -194,7 +194,7 @@ const TALK = {
   lateral: {
     tooHigh: (c) => ({
       short: 'Too high. Stop at shoulder height',
-      full: `You're lifting ${arm(c)} too high. Stop when your elbow is level with your shoulder, hold for a moment, then lower slowly.`,
+      full: `You're lifting ${arm(c)} too high. Stop when your elbow is level with your shoulder, and never let your hand rise above your elbow. Then lower slowly.`,
       why: 'Above shoulder height, your neck muscles take over from your shoulders.',
       tip: 'Think about pushing the dumbbells out to the walls, not up to the ceiling.',
     }),
@@ -464,7 +464,7 @@ const TALK = {
   cablerow: {
     swing: () => ({
       short: 'Sit still. Only your arms pull',
-      full: "You're rocking back and forth. Sit tall, lock your body in place, and pull only with your arms and back.",
+      full: "You're rocking back and forth. A small lean forward for the stretch is fine. Come back to upright, stop there, and pull with your back and arms.",
       why: 'Rocking uses your lower back instead of your upper back.',
       tip: 'Take some weight off, and imagine a wall behind you.',
     }),
@@ -562,7 +562,7 @@ const TALK = {
       short: `Pin ${elbow(c)} to your ribs`,
       full: `${cap(elbow(c))} ${is(c)} moving forward. Pin ${it(c)} to your ribs, and move only your forearms.`,
       why: 'When your elbows move, your shoulders and back help too much.',
-      tip: 'Stand a little closer to the cable, and take some weight off.',
+      tip: 'Take some weight off, and press your elbows against your ribs.',
     }),
     top: () => ({
       short: 'Push down until your arms are straight',

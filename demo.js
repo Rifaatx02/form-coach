@@ -25,7 +25,7 @@ const ARMS = {
   inclinecurl: (p, o) => { const u = pitch([0, -1, 0], -(o.drift ?? 0) * R); return [u, fold(u, [0, 0, 1], mix(165, 50, p))]; },
   concentration: (p, o, T, side) => {
     if (side < 0) p = 0;
-    const u = unit([0.05, -1, o.drift ? 3.4 : 0.12]); return [u, fold(u, unit([-0.5, 0.5, 0.8]), mix(165, 50, p))]; },
+    const u = unit([0.05, -1, o.drift === true ? 3.4 : o.drift ?? 0.12]); return [u, fold(u, unit([-0.5, 0.5, 0.8]), mix(165, 50, p))]; },
   preacher: (p) => { const u = unit([0, -1, 1]); return [u, fold(u, unit([0, 1, 0.2]), mix(165, 55, p))]; },
   shoulder: (p, o, T) => {
     const a = mix(78, 165, p) * R, t = (o.tilt || 0) * R;

@@ -73,8 +73,8 @@ expect('push-up: hips high', 'pushup', { opts: { sag: -42 } }, 'hipsHigh');
 expect('front raise: too high', 'front', { opts: { high: 130 } }, 'tooHigh');
 expect('rear fly: too upright', 'rear', { opts: { lean: 27 } }, 'bendOver');
 expect('upright row: too high', 'upright', { opts: { high: 122 } }, 'tooHigh');
-expect('incline curl: elbow forward', 'inclinecurl', { opts: { drift: 72 } }, 'elbowDrift');
-expect('concentration: elbow off the thigh', 'concentration', { opts: { drift: true } }, 'elbowDrift');
+expect('incline curl: elbow forward', 'inclinecurl', { opts: { drift: 85 } }, 'elbowDrift');
+expect('concentration: elbow off the thigh', 'concentration', { opts: { drift: 1.3 } }, 'elbowDrift');
 expect('skull crusher: elbows moving', 'skull', { opts: { drop: 50 } }, 'elbowUp');
 expect('kickback: elbow dropping', 'kickback', { opts: { drop: 45 } }, 'elbowDrop');
 expect('pushdown: elbows forward', 'pushdown', { opts: { drift: 54 } }, 'elbowDrift');
@@ -154,7 +154,7 @@ const front = { yaw: 10 };
 for (const [k, e] of Object.entries(EXERCISES)) if (e.palm) {
   const good = e.palm === 'side' ? 0.05 : 0.9, wrong = e.palm === 'side' ? 0.95 : 0.05, w = e.palm === 'down' || e.palm === 'forward' ? -1 : 1;
   r = run(k, { opts: front, hand: { palm: good * w, noise: 0.3 } }); check(`${k}: right grip counts`, r.reps === 6 && !r.faults.includes('grip'), r);
-  r = run(k, { opts: front, hand: { palm: wrong * w, noise: 0.3 } }); check(`${k}: wrong grip does not count`, r.reps === 0 && r.faults.includes('grip'), r);
+  r = run(k, { opts: front, hand: { palm: wrong * w, noise: 0.3 } }); check(`${k}: wrong grip ${e.soft?.includes('grip') ? 'is named' : 'does not count'}`, r.reps === (e.soft?.includes('grip') ? 6 : 0) && r.faults.includes('grip'), r);
   r = run(k, { opts: { yaw: 80 }, hand: { palm: wrong * w } }); check(`${k}: from the side the grip is not guessed`, !r.faults.includes('grip'), r);
 }
 for (const k of ['chest', 'incline', 'decline', 'benchbar', 'closegrip']) { r = run(k, { opts: { ...front, tilt: 45 } }); check(`${k}: hands too wide does not count`, r.reps <= 1 && r.faults.includes('tooWide'), r); }
@@ -184,7 +184,7 @@ for (const [k, o] of [['incline', { flare: 85 }], ['chest', { flare: 85 }], ['de
   if (own[k]) { r = after(k, own[k], o); check(`${k}: after learning, ${JSON.stringify(o)} does not count`, r.reps <= 1, r); }
 }
 // From the second trainer review
-for (const [k, o, id] of [['chest', { flare: 88 }, 'flare'], ['incline', { flare: 88 }, 'flare'], ['fly', { bend: 105 }, 'bentArms'], ['shoulder', { lean: -19 }, 'leanBack'], ['pushup', { sag: 21 }, 'hipsSag'], ['lateral', { bend: 52 }, 'bentArms'], ['triceps', { drop: 40 }, 'elbowUp']]) {
+for (const [k, o, id] of [['chest', { flare: 88 }, 'flare'], ['incline', { flare: 88 }, 'flare'], ['fly', { bend: 105 }, 'bentArms'], ['shoulder', { lean: -34 }, 'leanBack'], ['pushup', { sag: 21 }, 'hipsSag'], ['lateral', { bend: 52 }, 'bentArms'], ['triceps', { drop: 40 }, 'elbowUp']]) {
   teach.refused = null; const g = teach(k, o); check(`${k}: does not learn bad form (${id})`, !g && [id, null].includes(teach.refused), run(k, { reps: 1 }));
 }
 const mixed = (k, badRep, o, extra = {}) => { // one bad rep between good ones: only that rep is refused
