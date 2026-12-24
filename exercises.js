@@ -8,7 +8,8 @@
 //   wristAboveShoulder and elbowAboveShoulder (metres), lean (0 = upright, 90 = lying), leanBack, sway, hipBend (+ sagging, - too high), p (progress)
 // progress: 0 = start of the rep, 1 = full squeeze or lockout.
 // ready: is the arm in position for this exercise.   live: mistakes that can be seen at any moment.
-// palm: 'up' or 'side' (hammer), judged once p is above palmFrom.
+// palm: 'up', 'forward', 'down' or 'side' (hammer), judged once p is above palmFrom. Needs a view from the front.
+// handGap, elbowGap: distance between hands and elbows, in shoulder widths. wide = handGap - elbowGap.
 // wrist: largest allowed bend of the wrist. vis: how hidden an arm may be. soft: mistakes that are explained
 // but do not cancel the rep, because one camera cannot measure them exactly.
 // bench: wanted lean of the body. pose / opts: the demo movement in demo.js.
@@ -17,23 +18,24 @@ const ramp = (v, from, to) => (v - from) / (to - from);
 const FRONT = 'Prop the phone at chest height. Face the camera.';
 const TURN = 'Prop the phone at waist height, about two metres away. Face the camera, turned just a little.';
 const SIDE = 'Prop the phone at waist height. Stand side-on.';
-const BENCH = 'Put the phone to your side, near your feet, a little above the bench.';
+const BENCH = 'Put the phone past your feet, a little to one side, higher than your knees, pointing at your chest. I need to see both hands.';
 const FEET = 'Put the phone past your feet, higher than the bench, pointing at you.';
 
 const press = (bench, flare = 88) => ({
   bilateral: true, place: BENCH, bench, fast: 0.18,
   ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > -0.08,
   progress: (m) => ramp(m.wristAboveShoulder, 0.2, 0.43),
-  live: (m) => [m.p < 0.4 && m.upperToTorso > flare && 'flare', m.foreToUp > 48 && 'stackWrist'],
-  soft: ['flare', 'stackWrist'], vis: 0.2,
-  pose: 'press', yaw: 55, grip: 'side',
+  live: (m) => [m.p < 0.4 && m.upperToTorso > flare && 'flare', m.foreToUp > 48 && 'stackWrist',
+    m.wide > 0.6 && 'tooWide', m.p > 0.9 && m.handGap > 2.5 && 'tooWide'],
+  soft: ['flare', 'stackWrist'], vis: 0.2, palm: 'forward',
+  pose: 'press', yaw: 38, grip: 'side',
 });
 const fly = (bench) => ({
   bilateral: true, place: FEET, bench, fast: 0.16,
   ready: (m) => m.lean > (bench < 70 ? 18 : 35) && m.wristAboveShoulder > -0.4,
   progress: (m) => ramp(m.wristAboveShoulder, 0.13, 0.4),
   live: (m) => [m.elbow < 95 && 'bentArms', m.upperToUp > 124 && 'tooDeep'],
-  soft: ['tooDeep'], vis: 0.2,
+  soft: ['tooDeep'], vis: 0.2, palm: 'side',
   pose: 'fly', yaw: 40, grip: 'front',
 });
 const curl = (over = {}) => ({
@@ -51,6 +53,7 @@ const overhead = (over = {}) => ({
   progress: (m) => ramp(m.elbow, 95, 150),
   live: (m) => [m.leanBack > 22 && 'leanBack', m.foreToUp > 40 && 'stackWrist'],
   wrist: 55,
+  palm: 'forward',
   works: 'Shoulders and triceps', muscles: ['delts', 'triceps'], pose: 'shoulder', yaw: 15, grip: 'side',
   ...over,
 });
@@ -96,7 +99,7 @@ export const EXERCISES = {
   /* Shoulders */
   shoulder: { group: 'Shoulders', name: 'Shoulder press', ...overhead(),
     setup: 'Hold the dumbbells beside your ears, palms forward. Elbows at shoulder height, stomach tight.' },
-  arnold: { group: 'Shoulders', name: 'Arnold press', ...overhead({ pose: 'arnold', works: 'Front shoulders and triceps',
+  arnold: { group: 'Shoulders', name: 'Arnold press', ...overhead({ palm: null, pose: 'arnold', works: 'Front shoulders and triceps',
       live: (m) => [m.leanBack > 22 && 'leanBack', m.p > 0.6 && m.foreToUp > 40 && 'stackWrist', m.p < 0.15 && m.outward > 0.7 && 'path'] }),
     setup: 'Start with the dumbbells in front of your face, palms towards you. Turn your palms forward as you press up.' },
   lateral: { group: 'Shoulders', name: 'Lateral raise', works: 'Side shoulders', muscles: ['delts'], bilateral: true, place: FRONT,
@@ -110,7 +113,7 @@ export const EXERCISES = {
     progress: (m) => ramp(m.upperToTorso, 25, 76),
     live: (m) => [m.wristAboveShoulder > 0.24 && 'tooHigh', m.upperToTorso > 40 && m.elbow < 98 && 'bentArms', m.sway > 14 && 'swing', m.leanBack > 24 && 'leanBack', m.p > 0.6 && m.outward > 0.72 && 'path'],
    
-    pose: 'front', yaw: 45, grip: 'side',
+    palm: 'down', pose: 'front', yaw: 45, grip: 'side',
     setup: 'Stand tall, dumbbells in front of your thighs, palms facing you, arms almost straight.' },
   rear: { group: 'Shoulders', name: 'Rear delt fly', works: 'Rear shoulders and upper back', muscles: ['delts', 'back'], bilateral: true, place: 'Prop the phone at waist height. Face the camera, then bend forward towards it.',
     ready: (m) => m.lean > 20,
@@ -122,7 +125,7 @@ export const EXERCISES = {
     ready: (m) => m.lean < 40,
     progress: (m) => ramp(m.upperToDown, 22, 68),
     live: (m) => [m.elbowAboveShoulder > 0.12 && 'tooHigh', m.sway > 14 && 'swing', m.leanBack > 24 && 'leanBack', m.p > 0.6 && m.elbow > 145 && 'path'],
-    pose: 'upright', yaw: 15, grip: 'side',
+    palm: 'down', pose: 'upright', yaw: 15, grip: 'side',
     setup: 'Stand tall, dumbbells in front of your thighs, a little wider than your hips. Your elbows will lead the movement.' },
 
   /* Back */
@@ -174,7 +177,7 @@ export const EXERCISES = {
     live: (m) => [m.upperToUp > 42 && 'elbowUp'],
     pose: 'skull', yaw: 60, grip: 'front',
     setup: 'Lie flat. Hold the dumbbells above your shoulders, palms facing each other. Only your forearms will move.' },
-  closegrip: { group: 'Triceps', name: 'Close-grip press', works: 'Triceps and chest', muscles: ['triceps', 'chest'], ...press(90, 62), opts: { flare: 22 },
+  closegrip: { group: 'Triceps', name: 'Close-grip press', works: 'Triceps and chest', muscles: ['triceps', 'chest'], ...press(90, 62), palm: 'side', opts: { flare: 22 },
     setup: 'Lie flat. Hold the dumbbells close together above your chest, palms facing each other, elbows near your ribs.' },
   kickback: { group: 'Triceps', name: 'Triceps kickback', works: 'Triceps', muscles: ['triceps'], place: SIDE, fast: 0.2,
     ready: (m) => m.lean > 20 && m.upperToTorso < 78,

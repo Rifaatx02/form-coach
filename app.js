@@ -184,7 +184,8 @@ function lookAtHand(r, flat, world, vis, now) {
   g.drawImage(video, x, y, box, box, 0, 0, 256, 256);
   let res;
   try { res = r.hand.detect(cut); } catch (e) { console.warn(e); return; }
-  if (!res.landmarks[0]) return;
+  // Unsure readings are often the wrong way round, so they are left out.
+  if (!res.landmarks[0] || res.handedness[0][0].score < 0.7) return;
   const at = (i) => ({ x: res.landmarks[0][i].x * box, y: res.landmarks[0][i].y * box });
   // Make sure this is the right hand: it has to be near this wrist, and nearer to it than to the other one.
   const found = { x: x + at(0).x, y: y + at(0).y }, other = px(r.side === 'L' ? 16 : 15);
@@ -217,9 +218,9 @@ async function keepAwake() {
 
 const screen = (id) => { for (const s of ['home', 'workout', 'result']) $(s).hidden = s !== id; scrollTo(0, 0); };
 
-async function start(key) {
+async function start(key, teach = false) {
   const ex = EXERCISES[key];
-  const r = run = { key, ex, goal: goals[key], began: Date.now(), coach: new Coach(key), told: {}, praise: 0, missing: performance.now(), hints: 0, nextHint: 0, lastFrame: -1 };
+  const r = run = { key, ex, goal: teach ? 0 : goals[key], began: Date.now(), teach, coach: new Coach(key, { teach, learned: teach ? null : forms[key] ?? null }), told: {}, praise: 0, missing: performance.now(), hints: 0, nextHint: 0, lastFrame: -1 };
   screen('workout');
   $('name').textContent = ex.name;
   $('cue').className = '';
@@ -227,7 +228,8 @@ async function start(key) {
   $('msg').textContent = 'Starting the camera…';
   voice.last = {}; voice.lastCue = -9e9;
   // The full briefing plays once per visit. Lifting interrupts it.
-  voice.speak(briefed.has(key) ? `${ex.name}. Ready when you are.` : `${ex.name}. ${ex.setup} ${ex.place}`, 'brief');
+  voice.speak(teach ? `Show me your best ${ex.name}. I need five slow, perfect reps, and I will learn your form from them. ${ex.setup} ${ex.place}`
+    : briefed.has(key) ? `${ex.name}. Ready when you are.` : `${ex.name}. ${ex.setup} ${ex.place}`, 'brief');
   briefed.add(key);
   keepAwake();
   requestAnimationFrame(tick);
@@ -340,6 +342,15 @@ function show(r, out, now) {
   const faults = out.events.filter((e) => e.type === 'fault');
   const fault = faults.find((e) => e.id === miss?.id) ?? faults[0];
   const set = out.events.find((e) => e.type === 'set');
+  const lesson = out.events.find((e) => e.type === 'lesson'), learned = out.events.find((e) => e.type === 'learned');
+  if (learned) {
+    forms[r.key] = learned.learned;
+    write('form-coach-forms', forms);
+    r.teach = false;
+    r.goal = goals[r.key];
+    r.note = { text: 'I know your form now', until: now + 6000 };
+    voice.speak("Got it. I know your form now. From here on, I compare every rep with these five. Keep the phone in this spot.", 'cue');
+  }
   if (rep || miss) coach.restFrom = null;
   // A wrong rep is always announced, even if its mistake was explained a moment ago.
   const about = fault ?? (miss && { id: miss.id, about: coach.about[miss.id] });
@@ -351,7 +362,7 @@ function show(r, out, now) {
   if (rep) {
     const left = r.goal - rep.n;
     if (!said) {
-      const goal = !r.goal ? '' : left === 0 ? '. Target reached. Well done.' : left === 1 ? '. One more.' : left === 3 && r.goal > 5 ? '. Three more.' : '';
+      const goal = lesson ? (lesson.n < lesson.of ? `. ${lesson.of - lesson.n} more to learn` : '') : !r.goal ? '' : left === 0 ? '. Target reached. Well done.' : left === 1 ? '. One more.' : left === 3 && r.goal > 5 ? '. Three more.' : '';
       // A clean rep right after a correction gets praise.
       const praise = !goal && rep.clean && r.fixing ? `. ${PRAISE[r.praise++ % PRAISE.length]}` : '';
       if (rep.clean) r.fixing = null;
@@ -404,6 +415,7 @@ function show(r, out, now) {
   const text = bad && out.cue ? talk(r.key, out.cue.id, out.cue.about).short
     : resting ? `Rest ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}`
     : r.note && now < r.note.until ? r.note.text
+    : r.teach && out.state === 'live' ? `Show me perfect reps: ${coach.lessons?.length ?? 0} of 5`
     : reached ? 'Target reached'
     : out.state === 'live' ? ''
     : out.state === 'position' ? 'Get into the start position'
@@ -422,8 +434,19 @@ function help(r, out, now) {
     r.armRange = null;
     voice.speak(r.ex.live.toString().includes('bendOver') ? talk(r.key, 'bendOver').full : `Get into the start position first. ${r.ex.setup}`, 'cue');
   }
+  if (out.state === 'live' && !coach.restFrom) {
+    // Grip and width can only be checked from the front.
+    const side = r.ex.palm && coach.turn > 48, moved = coach.moved();
+    r.angleFrom = side || moved ? r.angleFrom ?? now : null;
+    if (r.angleFrom && now - r.angleFrom > 2500 && free && now > (r.angleAt ?? 0)) {
+      r.angleAt = now + 45000;
+      voice.speak(side ? "I'm seeing you from the side, so I can't check your grip or your width. Move the phone more in front of you, so I can see both hands."
+        : 'The phone is not where it was when you showed me your form. Move it back, or teach me again from here.', 'cue');
+      r.note = { text: side ? 'Move the phone in front of you' : 'Phone moved since I learned your form', until: now + 7000 };
+    }
+  }
   // The grip matters here, but the hands are not readable.
-  if (!r.ex.palm || out.state !== 'live' || coach.restFrom) { r.blindFrom = null; return; }
+  if (!r.ex.palm || out.state !== 'live' || coach.restFrom || coach.turn > 45) { r.blindFrom = null; return; }
   if (!r.handFailed && (!r.hand || !coach.blind(now / 1000))) { r.blindFrom = null; return; }
   r.blindFrom ??= now;
   if (now - r.blindFrom > 3500 && free && r.blindSet !== coach.sets.length) {
@@ -484,7 +507,7 @@ function showResult(r) {
     return li;
   }));
 
-  $('resNote').textContent = unseen ? `I could not see your hands in ${plural(unseen, 'rep')}, so the grip was not checked there.` : '';
+  $('resNote').textContent = unseen ? `I could not see your hands from the front in ${plural(unseen, 'rep')}, so the grip was not checked there.` : '';
   $('fixTitle').textContent = wrong.length ? 'What to fix' : 'No mistakes found';
   $('fixes').replaceChildren(...(wrong.length ? wrong.map((m) => {
     const w = talk(r.key, m.id, r.coach.about[m.id]), li = el('li');
@@ -517,6 +540,7 @@ function save(key, { reps, clean }) {
 }
 
 const KEYS = Object.keys(EXERCISES);
+const forms = read('form-coach-forms'); // the person's own correct form for each exercise
 const saved = read('form-coach-goals');
 const goals = Object.fromEntries(KEYS.map((k) => [k, Number.isInteger(saved[k]) ? saved[k] : 10]));
 let chosen = KEYS.includes(saved.last) ? saved.last : KEYS[0];
@@ -545,6 +569,7 @@ function choose(key) {
     [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === on)));
     center(box, box.children[on]);
   }
+  $('teach').textContent = forms[key] ? 'I know your form. Teach again' : 'Teach me your correct form';
   setGoal(goals[key]);
 }
 function setGoal(n) {
@@ -592,6 +617,7 @@ function animate(now) {
 home();
 
 $('start').onclick = () => { history.pushState({}, ''); start(chosen); };
+$('teach').onclick = () => { history.pushState({}, ''); start(chosen, true); };
 $('again').onclick = () => { result = null; start(chosen); };
 $('done').onclick = () => history.back();
 $('end').onclick = () => {

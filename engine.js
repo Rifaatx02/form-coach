@@ -37,6 +37,10 @@ export const CUES = {
   grip: { name: 'Wrong grip', parts: ['fore'] },
   wrist: { name: 'Bent wrist', parts: ['fore'] },
   empty: { name: 'No weight in your hand', parts: ['fore'] },
+  tooWide: { name: 'Hands too wide', parts: ['upper', 'fore'] },
+  tooNarrow: { name: 'Hands too close', parts: ['upper', 'fore'] },
+  posture: { name: 'Body position changed', parts: ['torso'] },
+  notTaught: { name: 'Different from your own form', parts: ['upper', 'fore'] },
   path: { name: 'Wrong direction', parts: ['upper'] },
   tooHigh: { name: 'Raising too high', parts: ['upper', 'fore'] },
   bentArms: { name: 'Arms too bent', parts: ['fore'] },
@@ -62,13 +66,18 @@ const JERK = 0.15;        // an arm that gets to the top faster than this was no
 const SHOW = 0.9;         // keep a fault red for at least this long
 const SWING = 0.3;        // progress change that means the arm turned around
 const FULL = 0.85;        // progress needed at the top
+const SIDE_ON = 45;       // turned further than this, grip cannot be read
+const LESSONS = 5;        // clean reps needed to learn someone's form
+// Smallest difference from the learned form that counts as a mistake (degrees, or shoulder widths for the gaps).
+// A real lifter's correct reps differ by about half of this, even with a moving camera.
+const TOLERANCE = { upperToTorso: 14, foreToUp: 17, lean: 12, elbow: 20, handGap: 0.34, elbowGap: 0.26 };
 const EMPTY = 0.25;       // progress needed at the bottom
 const IDLE = 12;          // seconds without movement that end a set
 const GUESS = 0.1;        // below VIS but above this, an arm is estimated: reps count, form details are not judged
 const VIS = 0.5;          // how sure the model must be that it sees a joint
 
 const newArm = () => ({
-  hand: [], readySince: null, waiting: false, turnAt: null, emptyAt: null,
+  hand: [], trace: [], readySince: null, waiting: false, turnAt: null, emptyAt: null,
   dir: 'low', min: 9, max: -9, counted: true, upStart: 0, leftTop: 0, seen: false,
   faults: new Set(), since: {}, last: {}, p: 0,
 });
@@ -103,6 +112,10 @@ export function measure(w, vis, key) {
     if (Math.abs(along) > Math.abs(out) * 1.6) return along > 0 ? (lying ? 'head' : 'front') : (lying ? 'feet' : 'back');
     return out > 0 ? 'out' : 'in';
   };
+  // How far the shoulders are turned away from the camera. 0 = seen from the front, 90 = from the side.
+  const turn = (Math.asin(Math.min(1, Math.abs(across.z) / len(across))) * 180) / Math.PI;
+  const handGap = len(sub(w[15], w[16])) / len(across), elbowGap = len(sub(w[13], w[14])) / len(across);
+  const pair = Math.min(vis[13], vis[14], vis[15], vis[16]) > GUESS;
   const arms = {};
   // A partly hidden arm is still used. With the hand covered in real photos, the elbow estimate stayed within
   // 3 to 9 degrees, so only arms the model has almost no idea about are left out.
@@ -122,12 +135,13 @@ export function measure(w, vis, key) {
       wristAboveShoulder: w[i.sh].y - w[i.wr].y,
       elbowAboveShoulder: w[i.sh].y - w[i.el].y,
       lean, leanBack, hipBend, sway: 0,
+      handGap: pair ? handGap : 0, elbowGap: pair ? elbowGap : 0, wide: pair ? handGap - elbowGap : 0,
       guess: seen(s) <= VIS,
       leans: leaning(fore, s), sure: Math.min(vis[i.el], vis[i.wr]),
     };
     m.p = Math.max(0, Math.min(1, ex.progress(m)));
   }
-  return { unit, lean, arms, hips: Math.max(vis[23], vis[24]) > 0.4 };
+  return { unit, lean, turn, pair, arms, hips: Math.max(vis[23], vis[24]) > 0.4 };
 }
 
 /* What a hand is doing.
@@ -148,7 +162,11 @@ export function readHand(hand, w, side, flat) {
 }
 
 export class Coach {
-  constructor(key) {
+  // learned: the person's own correct form, from teach mode. teach: collect it now.
+  constructor(key, { learned = null, teach = false } = {}) {
+    this.learned = learned;
+    this.lessons = teach ? [] : null;
+    this.turn = null;
     this.ex = EXERCISES[key];
     this.key = key;
     this.arms = { L: newArm(), R: newArm() };
@@ -185,7 +203,8 @@ export class Coach {
     });
     const w = this.smooth;
 
-    const { unit, lean, arms, hips } = measure(w, vis, this.key);
+    const { unit, lean, turn, arms, hips } = measure(w, vis, this.key);
+    this.turn = this.turn === null ? turn : this.turn + (turn - this.turn) * (1 - Math.exp(-dt / 0.6));
     const sides = Object.keys(arms);
     if (!sides.length || !hips) return this.finish(t, events, { state: 'frame' });
     if (!this.base) this.base = unit;
@@ -217,6 +236,9 @@ export class Coach {
       if (this.wrongGrip(arm, t)) live.push([s, 'grip']);
       if (this.bentWrist(arm, t)) live.push([s, 'wrist']);
       if (this.emptyHand(arm, t)) live.push([s, 'empty']);
+      m.t = t;
+      arm.trace.push(m);
+      if (arm.dir === 'low' && arm.trace.length > 45) arm.trace.shift();
       if (!best || m.p > best.p) best = m;
     }
     const ready = !!best;
@@ -260,9 +282,10 @@ export class Coach {
   /* The hand model is sure about "sideways or not", but on a single hand it can mix up palm and back of hand.
      So a hammer grip is judged per hand, and palms down only when both hands clearly show it. */
   // True when neither hand has been read lately, so the grip cannot be checked.
-  blind(t) { return !!this.ex.palm && ['L', 'R'].every((s) => !this.arms[s].hand.some((x) => t - x.t < 2)); }
+  blind(t) { return !!this.ex.palm && (this.turn > SIDE_ON || ['L', 'R'].every((s) => !this.arms[s].hand.some((x) => t - x.t < 2))); }
   wrongGrip(arm, t, need) {
-    if (!this.ex.palm) return false;
+    // From the side the palm direction cannot be read, so nothing is claimed.
+    if (!this.ex.palm || this.turn > SIDE_ON) return false;
     const turned = this.vote(arm, t, (x) => Math.abs(x.palm), need);
     if (turned === null) return false;
     if (this.ex.palm === 'side') { arm.palm = 'turned'; return turned > 0.65; }
@@ -277,7 +300,7 @@ export class Coach {
       arm.palm = 'side';
       return true;
     }
-    if (this.palmsDown(t)) { arm.palm = 'down'; return true; }
+    if (this.ex.palm === 'up' && this.palmsDown(t)) { arm.palm = 'down'; return true; }
     return false;
   }
   palmsDown(t) {
@@ -296,7 +319,9 @@ export class Coach {
   gripText(t) {
     const v = ['L', 'R'].flatMap((s) => this.arms[s].hand.filter((x) => t - x.t < 1.4).map((x) => Math.abs(x.palm)));
     if (v.length < 2) return 'Hands not visible';
-    return median(v) < 0.4 ? 'Hammer grip' : this.palmsDown(t) ? 'Palms down' : this.ex.palm === 'side' ? 'Palms turned' : 'Palms up';
+    if (this.turn > SIDE_ON) return 'Turn to the camera';
+    if (median(v) < 0.4) return this.ex.palm === 'side' && this.key !== 'hammer' ? 'Palms facing in' : this.ex.palm === 'side' ? 'Hammer grip' : 'Palms sideways';
+    return this.ex.palm === 'side' ? 'Palms turned' : this.ex.palm === 'up' ? (this.palmsDown(t) ? 'Palms down' : 'Palms up') : `Palms ${this.ex.palm}`;
   }
   // The hand is visible, but there are not enough readings yet to judge this rep.
   unsure(arm, t) {
@@ -309,13 +334,13 @@ export class Coach {
     return this.ex.gear !== 'none' && v.length >= 7 && v.filter((x) => x.open).length >= v.length * 0.9;
   }
 
-  fault(side, id, t, events, arm) {
+  fault(side, id, t, events, arm, own) {
     const other = this.arms[side === 'L' ? 'R' : 'L'];
     const about = {
       side: side === 'L' ? 'left' : 'right',
       both: id !== 'uneven' && id !== 'oneArm' && (other.since[id] !== undefined || t - (other.last[id] ?? -9) < 0.6),
       dir: arm.leans,
-      palm: arm.palm,
+      palm: arm.palm, want: this.ex.palm, what: own?.what,
     };
     arm.last[id] = t;
     for (const part of CUES[id].parts) this.red[part === 'torso' ? 'torso' : `${side}.${part}`] = t + SHOW;
@@ -350,7 +375,7 @@ export class Coach {
         // Before the first rep, only a movement from the real start position is a rep.
         const real = (started || this.set.log.length > 0) && t - arm.readySince > 0.5;
         if (!started && this.set.log.length > 0) this.fault(side, 'bottom', t, events, arm);
-        Object.assign(arm, { dir: 'up', max: p, counted: !real, upStart: arm.lowAt ?? t, leftTop: 0, waiting: false, top: false });
+        Object.assign(arm, { dir: 'up', trace: arm.trace.filter((m) => m.t >= (arm.lowAt ?? t) - 0.15), max: p, counted: !real, upStart: arm.lowAt ?? t, leftTop: 0, waiting: false, top: false });
         if (real) this.lastMove = t;
       }
     } else {
@@ -386,6 +411,64 @@ export class Coach {
   // Mistakes that are explained but do not cancel the rep.
   minor(id) { return ['tooFast', 'wrist', 'uneven', 'empty'].includes(id) || !!this.ex.soft?.includes(id); }
 
+  /* Teach mode. A rep is described by the middle value of each measurement in four stages of the way up.
+     Five clean reps give the person's own form, including how much it normally varies. */
+  describe(arm) {
+    const stages = [0, 0.25, 0.6, 0.85].map((from, i, a) => arm.trace.filter((m) => m.p >= from && m.p < (a[i + 1] ?? 2)));
+    return stages.map((ms, i) => (ms.length < (i === 3 ? 1 : 2) ? null : Object.fromEntries(Object.keys(TOLERANCE).map((k) => [k, median(ms.map((m) => m[k]))]))));
+  }
+  learn(events) {
+    const reps = this.lessons;
+    reps.push({
+      turn: this.turn,
+      form: Object.fromEntries(['L', 'R'].filter((s) => this.arms[s].trace.length > 3).map((s) => [s, this.describe(this.arms[s])])),
+      palm: this.turn < SIDE_ON ? ['L', 'R'].flatMap((s) => this.arms[s].hand.map((x) => Math.abs(x.palm))) : [],
+    });
+    events.push({ type: 'lesson', n: reps.length, of: LESSONS });
+    if (reps.length < LESSONS) return;
+    const form = {};
+    for (const s of ['L', 'R']) form[s] = [0, 1, 2, 3].map((i) => {
+      const seen = reps.map((r) => r.form[s]?.[i]).filter(Boolean);
+      if (seen.length < 3) return null;
+      return Object.fromEntries(Object.keys(TOLERANCE).map((k) => {
+        const mid = median(seen.map((x) => x[k])), spread = median(seen.map((x) => Math.abs(x[k] - mid)));
+        return [k, [+mid.toFixed(3), +Math.max(TOLERANCE[k], spread * 4.5).toFixed(3)]];
+      }));
+    });
+    const palms = reps.flatMap((r) => r.palm);
+    this.learned = { form, turn: Math.round(median(reps.map((r) => r.turn))), palm: palms.length >= 8 ? +median(palms).toFixed(2) : null };
+    this.lessons = null;
+    events.push({ type: 'learned', learned: this.learned });
+  }
+  // The learned form only fits the camera position it was learned from.
+  moved() { return !!this.learned && this.turn !== null && Math.abs(this.turn - this.learned.turn) > 18; }
+  compare(arm, side, t) {
+    if (!this.learned || this.moved()) return null;
+    let worst = null;
+    const now = this.describe(arm), form = this.learned.form[side];
+    form?.forEach((stage, i) => {
+      if (!stage || !now[i]) return;
+      for (const [k, [mid, tol]] of Object.entries(stage)) {
+        // The gap between the hands needs both arms, and hidden arms are only estimated.
+        if ((k === 'handGap' || k === 'elbowGap') && (!now[i][k] || !this.ex.bilateral)) continue;
+        // Where the elbow bend is the movement itself, it says nothing about form.
+        if (k === 'elbow' && this.ex.progress.toString().includes('elbow')) continue;
+        if (k === 'foreToUp' && !['press', 'shoulder', 'arnold', 'fly'].includes(this.ex.pose)) continue;
+        const off = (now[i][k] - mid) / tol;
+        if (Math.abs(off) > 1 && Math.abs(off) > Math.abs(worst?.off ?? 0)) worst = { k, off };
+      }
+    });
+    const palm = this.learned.palm === null || this.turn > SIDE_ON ? null : this.vote(arm, t, (x) => Math.abs(x.palm));
+    if (palm !== null && Math.abs(palm - this.learned.palm) > 0.45) { arm.palm = palm < 0.4 ? 'side' : 'turned'; return { id: 'grip', what: 'your grip' }; }
+    if (!worst || arm.guess) return null;
+    const more = worst.off > 0, press = ['press', 'pushup'].includes(this.ex.pose);
+    const arms = ['curl', 'pushdown'].includes(this.ex.pose);
+    const id = { handGap: more ? 'tooWide' : 'tooNarrow', elbowGap: more ? (press ? 'flare' : 'tooWide') : 'tooNarrow', lean: 'posture',
+      foreToUp: press && more ? 'stackWrist' : 'notTaught', upperToTorso: more ? (press ? 'flare' : arms ? 'elbowDrift' : 'notTaught') : 'notTaught', elbow: 'notTaught' }[worst.k];
+    const what = { foreToUp: 'the angle of your forearm', upperToTorso: more ? 'your upper arm was further from your body' : 'your upper arm was closer to your body', elbow: more ? 'your elbow was straighter' : 'your elbow was more bent' }[worst.k];
+    return { id, what };
+  }
+
   sameRep(arm, side) {
     const l = this.lastRep;
     return l.arm !== null && l.arm !== side && arm.upStart < l.t;
@@ -397,6 +480,8 @@ export class Coach {
     // A mistake that is happening right now also counts, even if it only just started.
     for (const [id, from] of Object.entries(arm.since)) if (id !== 'uneven' && t - from >= 0.07 && !arm.faults.has(id)) this.fault(side, id, t, events, arm);
     if (!arm.faults.has('grip') && this.wrongGrip(arm, t, this.sameRep(arm, side) ? 3 : 2)) this.fault(side, 'grip', t, events, arm);
+    const own = this.compare(arm, side, t);
+    if (own) this.fault(side, own.id, t, events, arm, own);
     const faults = [...arm.faults];
     arm.faults.clear();
     const before = this.set.log.at(-1);
@@ -414,11 +499,12 @@ export class Coach {
       if (was && !before.counted) events.push({ type: 'miss', id: faults.find((f) => !this.minor(f)), n: this.set.reps, late: true });
       return;
     }
-    const counted = faults.every((f) => this.minor(f));
+    const counted = !own && faults.every((f) => this.minor(f));
     if (counted) this.set.reps++;
     if (!faults.length) this.set.clean++;
     const unchecked = this.blind(t);
     this.set.log.push({ t, faults, counted, unchecked, arms: [side] });
+    if (this.lessons && !faults.length) this.learn(events);
     this.lastRep = { t, arm: side };
     events.push(counted ? { type: 'rep', n: this.set.reps, clean: !faults.length }
       : { type: 'miss', id: faults.find((f) => !this.minor(f)), n: this.set.reps });

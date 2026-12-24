@@ -140,4 +140,38 @@ for (const n of [0.4, 0.2, 0.12]) { r = run('curl', { alt: true, reps: 4, v: dim
 r = run('curl', { v: dim(0.2), noise: 0.03 }); check('curl: both arms together, one hidden, count once', r.reps === 6 && r.clean === 6, r);
 r = run('curl', { only: true, v: dim(0.2), noise: 0.05 }); check('curl: a hidden arm that rests adds no reps', r.reps === 6, r);
 r = run('hammer', { alt: true, reps: 4, v: dim(0.2) }); check('hammer: right arm hidden still counts', r.reps === 8, r);
+// Wrong grip on every exercise that has a right one, seen from the front
+const front = { yaw: 10 };
+for (const [k, e] of Object.entries(EXERCISES)) if (e.palm) {
+  const good = e.palm === 'side' ? 0.05 : 0.9, wrong = e.palm === 'side' ? 0.95 : 0.05, w = e.palm === 'down' || e.palm === 'forward' ? -1 : 1;
+  r = run(k, { opts: front, hand: { palm: good * w, noise: 0.3 } }); check(`${k}: right grip counts`, r.reps === 6 && !r.faults.includes('grip'), r);
+  r = run(k, { opts: front, hand: { palm: wrong * w, noise: 0.3 } }); check(`${k}: wrong grip does not count`, r.reps === 0 && r.faults.includes('grip'), r);
+  r = run(k, { opts: { yaw: 80 }, hand: { palm: wrong * w } }); check(`${k}: from the side the grip is not guessed`, !r.faults.includes('grip'), r);
+}
+for (const k of ['chest', 'incline', 'decline', 'benchbar', 'closegrip']) { r = run(k, { opts: { ...front, tilt: 45 } }); check(`${k}: hands too wide does not count`, r.reps <= 1 && r.faults.includes('tooWide'), r); }
+for (const k of ['chest', 'incline', 'decline']) { r = script(k, [[1, () => pose('fly', 0, { lean: -EXERCISES[k].bench, ...front })], [13, (x, q) => pose('fly', wave(q, 2.6), { lean: -EXERCISES[k].bench, ...front })]]); check(`${k}: a fly does not count as a press`, r.reps <= 1, r); }
+// Teach mode: learn five reps, accept the same form, reject a changed one
+const teach = (k, o = {}) => {
+  const c = new Coach(k, { teach: true }); let got = null;
+  const h = !EXERCISES[k].palm ? null : EXERCISES[k].palm === 'side' ? 0.05 : EXERCISES[k].palm === 'up' ? 0.9 : -0.9;
+  for (let t = -1, n = 0; t < 16; t += 1 / 24) {
+    if (h !== null && n++ % 4 === 0) for (const s of ['L', 'R']) c.hand(s, { palm: h, bend: 5, open: false }, t);
+    const w = pose(k, wave(Math.max(0, t), 3), { yaw: Math.min(25, EXERCISES[k].yaw), ...o }).map((a) => ({ x: a.x + rnd() * 0.012, y: a.y + rnd() * 0.012, z: a.z + rnd() * 0.024 }));
+    for (const e of c.update(w, vis, t).events) if (e.type === 'learned') got = e.learned;
+  }
+  return got;
+};
+const after = (k, learned, o) => {
+  const c = new Coach(k, { learned }), ev = [];
+  for (let t = -1; t < 15; t += 1 / 24) ev.push(...c.update(pose(k, wave(Math.max(0, t), 3), { yaw: Math.min(25, EXERCISES[k].yaw), ...o }).map((a) => ({ x: a.x + rnd() * 0.012, y: a.y + rnd() * 0.012, z: a.z + rnd() * 0.024 })), vis, t).events);
+  return { reps: ev.filter((e) => e.type === 'rep').length, faults: [...new Set(ev.filter((e) => e.type === 'fault').map((e) => e.id))], ev };
+};
+const own = {};
+for (const k of Object.keys(EXERCISES)) {
+  own[k] = teach(k); check(`${k}: learns the form from five reps`, !!own[k], run(k, { reps: 1 }));
+  if (own[k]) { r = after(k, own[k]); check(`${k}: the learned form still counts`, r.reps === 5, r); }
+}
+for (const [k, o] of [['incline', { flare: 85 }], ['chest', { flare: 85 }], ['decline', { flare: 85 }], ['closegrip', { flare: 50 }], ['incline', { tilt: 28 }], ['shoulder', { tilt: 28 }], ['curl', { drift: 34 }], ['pushdown', { drift: 34 }], ['skull', { drop: 32 }], ['triceps', { drop: 34 }], ['lateral', { bend: 50 }], ['row', { lean: 32 }], ['kickback', { drop: 26 }], ['fly', { bend: 110 }]]) {
+  if (own[k]) { r = after(k, own[k], o); check(`${k}: after learning, ${JSON.stringify(o)} does not count`, r.reps <= 1, r); }
+}
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);

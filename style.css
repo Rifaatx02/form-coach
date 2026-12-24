@@ -35,6 +35,8 @@ h1 { font: 900 clamp(2.4rem, 12vw, 3.6rem)/.88 var(--big); text-wrap: balance; }
 #goal { text-align: center; font: 900 2.9rem/1 var(--big); font-variant-numeric: tabular-nums; }
 #goal.free { font-size: 1.35rem; }
 #start { width: 100%; min-height: 62px; border-radius: 12px; font: 900 1.9rem/1 var(--big); }
+#teach { width: 100%; min-height: 48px; margin-top: .5rem; border-radius: 12px; background: var(--raise); }
+#teach:active { background: var(--line); }
 #exPlace { color: var(--dim); font-size: .9rem; margin-top: .6rem; min-height: 2.6em; }
 
 /* Workout */

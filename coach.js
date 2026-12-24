@@ -5,6 +5,8 @@
 //   tip:   something different to try when the mistake keeps coming back
 // c = { side: 'left' | 'right', both: true | false, dir: where the hand is leaning }
 
+import { EXERCISES } from './exercises.js';
+
 const arm = (c) => (c.both ? 'your arms' : `your ${c.side} arm`);
 const hand = (c) => (c.both ? 'your hands' : `your ${c.side} hand`);
 const elbow = (c) => (c.both ? 'your elbows' : `your ${c.side} elbow`);
@@ -28,7 +30,50 @@ const palmsUp = (c) => ({
   why: 'Your biceps also turns your palm up. If the palm stays sideways or down, your forearm takes over.',
   tip: 'Lift your little finger towards the ceiling at the top. That turns your palm up.',
 });
+// Palms for presses, raises and flies. c.want is the right grip for the exercise.
+const gripFor = (c) => (c.want === 'side' ? {
+  short: 'Turn your palms to face each other',
+  full: 'Your palms are turned the wrong way. Turn them so they face each other, with your thumbs pointing the same way as your head.',
+  why: 'With the palms facing each other, the right muscle does the work and your shoulders stay safe.',
+  tip: 'Imagine you are holding two hammers.',
+} : c.want === 'down' ? {
+  short: 'Palms facing down, not sideways',
+  full: 'Your fists are turned sideways. Turn them so your palms face your body at the bottom and the floor at the top.',
+  why: 'Turning the fist changes which part of the shoulder does the work.',
+  tip: 'Keep your knuckles facing forward for the whole rep.',
+} : {
+  short: 'Turn your palms forward, not sideways',
+  full: `Your ${c.both ? 'fists are' : `${c.side} fist is`} turned sideways. That's a hammer press. Turn your palms forward, towards your feet, with your thumbs pointing at each other.`,
+  why: 'Turning the fist sideways brings your elbows in and moves the work away from your chest and side shoulders.',
+  tip: 'Imagine you are holding one long bar with both hands.',
+});
+
 const COMMON = {
+  grip: gripFor,
+  tooWide: () => ({
+    short: 'Too wide. Bring your hands in',
+    full: 'Your hands are too wide. Bring the dumbbells in until your wrists are right above your elbows.',
+    why: 'Wide hands put the load on your shoulder joint and take it away from the muscle.',
+    tip: 'From the front, your forearms should be two straight pillars, not a V.',
+  }),
+  tooNarrow: () => ({
+    short: 'Too close. Hands a bit wider',
+    full: 'Your hands are closer together than in the form you showed me. Open them a little, until your wrists are above your elbows.',
+    why: 'Going too narrow moves the work to your triceps.',
+    tip: 'Set the width before the first rep, and keep it for the whole set.',
+  }),
+  posture: () => ({
+    short: 'Go back to your start position',
+    full: 'Your body moved from the position you showed me. Set your back and hips again, then go on.',
+    why: 'When your body shifts, other muscles start to help.',
+    tip: 'Take one breath, tighten your stomach, and set your position before the next rep.',
+  }),
+  notTaught: (c) => ({
+    short: 'Not the form you showed me',
+    full: `That rep was different from the form you showed me: ${c.what || 'your arm took another path'}. Slow down, and copy your good reps.`,
+    why: 'Every rep should look the same. When it changes, the weight is usually too heavy or you are getting tired.',
+    tip: 'Stop for a second, set up again, and do one slow, perfect rep.',
+  }),
   wrist: (c) => ({
     short: `Straighten ${c.both ? 'your wrists' : `your ${c.side} wrist`}`,
     full: `${c.both ? 'Your wrists are' : `Your ${c.side} wrist is`} bent. Make a straight line from your elbow to your knuckles, and squeeze the handle hard.`,
@@ -612,14 +657,14 @@ const NO_DUMBBELLS = ['benchbar', 'barcurl', 'pushup', 'pulldown', 'pullup', 'ca
 
 // Two or three words that say why a rep did not count.
 const REASON = {
-  grip: 'Palms up', wrist: 'Straight wrists', empty: 'Hold the weight', top: 'Full rep', bottom: 'All the way back', swing: 'No swinging',
+  grip: 'Palms up', wrist: 'Straight wrists', tooWide: 'Hands too wide', tooNarrow: 'Hands too close', posture: 'Set your position', notTaught: 'Not your form', flare: 'Elbows in', empty: 'Hold the weight', top: 'Full rep', bottom: 'All the way back', swing: 'No swinging',
   leanBack: 'Stand straight', elbowDrift: 'Elbows still', elbowUp: 'Elbows up', elbowDrop: 'Elbow up', oneArm: 'Both arms', path: 'Wrong direction',
   bentArms: 'Straighter arms', tooHigh: 'Too high', bendOver: 'Lean forward', hipsSag: 'Hips up', hipsHigh: 'Hips down', stackWrist: 'Hands over elbows',
 };
-export const reason = (key, id) => (key === 'hammer' && id === 'grip' ? 'Thumbs up' : key === 'cablerow' && id === 'leanBack' ? 'Sit tall' : REASON[id] || 'Watch your form');
+export const reason = (key, id) => (id === 'grip' && EXERCISES[key].palm !== 'up' ? (key === 'hammer' ? 'Thumbs up' : EXERCISES[key].palm === 'side' ? 'Palms facing each other' : `Palms ${EXERCISES[key].palm || 'as before'}`) : key === 'cablerow' && id === 'leanBack' ? 'Sit tall' : REASON[id] || 'Watch your form');
 
 export const talk = (key, id, about = {}) => {
-  const c = { side: 'left', both: true, ...about };
+  const c = { side: 'left', both: true, want: EXERCISES[key].palm, ...about };
   const words = (TALK[key]?.[id] || TALK[SAME[key]]?.[id] || COMMON[id])?.(c);
   let edit = EDIT[key]?.[id];
   if (edit === 'body') edit = BODY;
